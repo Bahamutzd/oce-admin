@@ -183,7 +183,7 @@ onMounted(() => { loadConnection(); if (connectForm.url && connectForm.key) conn
 
 <template>
   <el-config-provider :locale="elementLocale">
-    <div v-if="screen === 'connect'" class="connect-page">
+    <main v-if="screen === 'connect'" class="connect-page">
       <div class="connect-shell">
         <div class="brand brand-large"><img :src="logoUrl" alt="" /><span>OCE <em>Admin</em></span></div>
         <el-card class="connect-card" shadow="never">
@@ -201,10 +201,9 @@ onMounted(() => { loadConnection(); if (connectForm.url && connectForm.key) conn
         </el-card>
         <div class="connect-meta"><span>OpenContextEngine</span><span>·</span><span>Vite + Element Plus</span></div>
       </div>
-    </div>
+    </main>
 
     <el-container v-else class="app-shell">
-      <h1 class="sr-only">OCE Admin</h1>
       <el-aside class="app-aside" width="238px">
         <div class="aside-top"><div class="brand"><img :src="logoUrl" alt="" /><span>OCE <em>Admin</em></span></div><el-tag class="instance-tag" type="success" effect="dark" round><span class="pulse-dot"></span>{{ host() }}</el-tag></div>
         <el-menu class="app-menu" :default-active="activeView" @select="changeView">
@@ -218,6 +217,7 @@ onMounted(() => { loadConnection(); if (connectForm.url && connectForm.key) conn
       <el-container class="content-shell">
         <el-header class="topbar"><div class="breadcrumb"><span>OCE Admin</span><el-icon><ArrowRight /></el-icon><strong>{{ currentTitle }}</strong></div><div class="top-actions"><span class="sync-label">{{ loadingData ? $t('syncing') : $t('syncAt', { time: time() }) }}</span><el-button circle :icon="Refresh" :loading="loadingData" :aria-label="$t('refresh')" @click="refreshData" /><el-dropdown @command="setLocale"><el-button circle><span class="locale-code">{{ locale.toUpperCase() }}</span></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="zh">简体中文</el-dropdown-item><el-dropdown-item command="en">English</el-dropdown-item></el-dropdown-menu></template></el-dropdown><el-avatar class="admin-avatar" :size="32">A</el-avatar></div></el-header>
         <el-main class="main-area">
+          <h1 class="sr-only">OCE Admin</h1>
           <section v-show="activeView === 'overview'" class="view-section">
             <div class="page-heading"><div><div class="overline">{{ $t('systemPulse') }} / 24H</div><h2>{{ $t('overview') }}</h2><p>{{ $t('instanceHealth') }}</p></div><el-button type="primary" plain :icon="Refresh" :loading="loadingData" @click="refreshData">{{ $t('refreshStatus') }}</el-button></div>
             <el-row :gutter="14" class="metric-row"><el-col :xs="12" :sm="6"><el-card class="metric-card accent" shadow="never"><el-statistic :title="$t('apiCalls')" :value="stats?.api_calls?.count || 0" /><div class="metric-foot"><span>{{ number(stats?.api_calls?.error_count) }} {{ $t('errors') }}</span><b>{{ Number(stats?.api_calls?.avg_latency_ms || 0).toFixed(1) }}ms {{ $t('avg') }}</b></div></el-card></el-col><el-col :xs="12" :sm="6"><el-card class="metric-card" shadow="never"><el-statistic :title="$t('retrievalRequests')" :value="stats?.retrieval?.count || 0" /><div class="metric-foot"><span>{{ ((stats?.retrieval?.empty_rate || 0) * 100).toFixed(1) }}% {{ $t('emptyRate') }}</span><span>{{ $t('last24h') }}</span></div></el-card></el-col><el-col :xs="12" :sm="6"><el-card class="metric-card" shadow="never"><el-statistic :title="$t('tokens')" :value="stats?.tokens_total || 0" group-separator="," /><div class="metric-foot"><span>{{ (stats?.tokens || []).length }} {{ $t('categories') }}</span><span>{{ $t('last24h') }}</span></div></el-card></el-col><el-col :xs="12" :sm="6"><el-card class="metric-card" shadow="never"><el-statistic :title="$t('queuePending')" :value="totalQueue" /><div class="metric-foot"><span>{{ queue?.enabled ? $t('workerEnabled') : $t('workerDisabled') }}</span><span>{{ $t('dbPending') }}</span></div></el-card></el-col></el-row>

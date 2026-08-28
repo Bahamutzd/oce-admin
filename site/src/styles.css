@@ -1,4 +1,11 @@
 :root {
+  --el-color-primary: #08706f;
+  --el-color-primary-light-3: #3a9392;
+  --el-color-primary-light-5: #75b4b3;
+  --el-color-primary-light-7: #acd4d3;
+  --el-color-primary-light-8: #c9e4e3;
+  --el-color-primary-light-9: #e4f2f1;
+  --el-color-primary-dark-2: #065554;
   --oce-ink: #15232c;
   --oce-muted: #687780;
   --oce-line: #dfe7e4;
@@ -24,6 +31,7 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .brand img { width: 29px; height: 29px; }
 .brand em { color: #5fd3c1; font-style: normal; font-weight: 600; }
 .brand-large { color: var(--oce-navy); font-size: 20px; margin-bottom: 25px; }
+.connect-page .brand em { color: var(--oce-teal-dark); }
 .brand-large img { width: 37px; height: 37px; }
 .connect-card { overflow: hidden; border: 1px solid rgba(255,255,255,.88); border-radius: 8px; background: rgba(251,253,251,.93); box-shadow: 0 30px 80px rgba(18, 40, 42, .13); }
 .connect-card .el-card__body { padding: 42px; }
