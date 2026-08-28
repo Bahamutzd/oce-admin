@@ -1,6 +1,6 @@
 # OCE Admin
 
-OpenContextEngine 的独立静态运维面板。它由 Vite 构建，可直接部署到 GitHub Pages；浏览器直接请求你填写的 OCE 后端，不经过中间代理。
+OpenContextEngine 的独立静态运维面板。项目使用 Vue 3、Element Plus 和 vue-i18n，由 Vite 构建，可直接部署到 GitHub Pages；浏览器直接请求你填写的 OCE 后端，不经过中间代理。
 
 ## 本地开发
 
@@ -8,6 +8,8 @@ OpenContextEngine 的独立静态运维面板。它由 Vite 构建，可直接�
 npm install
 npm run dev
 ```
+
+界面支持简体中文和 English，语言选择会保存在当前浏览器。连接地址和 admin key 也只保存在浏览器 localStorage，不会写入仓库、URL 或构建产物。
 
 生产构建：
 

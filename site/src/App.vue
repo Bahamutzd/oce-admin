@@ -1,0 +1,240 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from "vue";
+import { useI18n } from "vue-i18n";
+import { ElMessage, ElMessageBox, ElNotification } from "element-plus";
+import { en, zhCn } from "element-plus/es/locale/index.mjs";
+import { ArrowRight, Files as Archive, Check, Clock, Connection, CopyDocument, Delete, EditPen, Key, List, Lock, Monitor, Plus, Refresh, RefreshLeft, Search, Setting, SwitchButton, Tools, TrendCharts, Warning } from "@element-plus/icons-vue";
+import { OCEApi, normalizeUrl } from "./api";
+
+const { t, locale } = useI18n();
+const logoUrl = new URL("../assets/oce-mark.svg", import.meta.url).href;
+const storage = { url: "oce-admin.url", key: "oce-admin.key", remember: "oce-admin.remember", locale: "oce-admin.locale" };
+const pageOrigin = window.location.origin;
+const screen = ref("connect");
+const activeView = ref("overview");
+const loading = ref(false);
+const loadingData = ref(false);
+const connectionError = ref("");
+const api = ref(null);
+const version = ref(null);
+const stats = ref(null);
+const queue = ref(null);
+const credentials = ref([]);
+const activity = ref([]);
+const showConnectKey = ref(false);
+const showSettingsKey = ref(false);
+const credentialDialog = ref(false);
+const duplicateDialog = ref(false);
+const editingCredential = ref(null);
+const credentialFormRef = ref(null);
+const credentialSubmitting = ref(false);
+const duplicateSubmitting = ref(false);
+const searchQuery = ref("");
+const statusFilter = ref("all");
+const operationLoading = reactive({ reload: false, reset: false, stale: false, gc: false });
+const gcResult = ref(null);
+const connectForm = reactive({ url: "", key: "", remember: true });
+const settingsForm = reactive({ url: "", key: "", remember: true });
+const queueForm = reactive({ mode: "sync", requeue: true });
+const staleForm = reactive({ stale_hours: 24, limit: 100 });
+const gcForm = reactive({ ttl_days: 30, limit: 1000, dry_run: true });
+const duplicateForm = reactive({ id: null, name: "", api_key: "" });
+const credentialForm = reactive(defaultCredential());
+
+function defaultCredential() {
+  return { id: null, name: "", api_key: "", provider: "", status: "active", priority: 100, embed_endpoint: "", embed_model: "", dimensions: 1024, max_batch_size: 32, max_batch_chars: 32000, max_input_chars: 8000, input_overlap_chars: 400, rerank_endpoint: "", rerank_model: "", timeout_seconds: 30, rate_limit: null, note: "" };
+}
+
+const navItems = computed(() => [
+  { key: "overview", label: t("overview"), icon: TrendCharts },
+  { key: "credentials", label: t("credentials"), icon: Key },
+  { key: "operations", label: t("operations"), icon: Tools },
+  { key: "settings", label: t("settings"), icon: Setting },
+]);
+const elementLocale = computed(() => locale.value === "en" ? en : zhCn);
+const currentTitle = computed(() => navItems.value.find((item) => item.key === activeView.value)?.label || "Overview");
+const activeCredentialCount = computed(() => credentials.value.filter((item) => item.status === "active").length);
+const filteredCredentials = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase();
+  return credentials.value.filter((item) => {
+    const matchesQuery = !query || [item.name, item.provider, item.embed_model, item.rerank_model].some((value) => String(value || "").toLowerCase().includes(query));
+    return matchesQuery && (statusFilter.value === "all" || item.status === statusFilter.value);
+  });
+});
+const totalQueue = computed(() => Number(queue.value?.main_size || 0) + Number(queue.value?.inflight || 0) + Number(queue.value?.db_pending || 0));
+const resource = computed(() => stats.value?.resource || null);
+const diskPercent = computed(() => resource.value?.disk_total_bytes ? Math.max(0, Math.min(100, (1 - resource.value.disk_free_bytes / resource.value.disk_total_bytes) * 100)) : 0);
+const tokenRows = computed(() => {
+  const rows = stats.value?.tokens || [];
+  const total = stats.value?.tokens_total || 0;
+  return rows.map((row) => ({ ...row, share: total ? Math.max(2, row.total_tokens / total * 100) : 0 }));
+});
+
+function number(value) { return Number(value || 0).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN"); }
+function date(value) {
+  if (!value) return t("never");
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return t("never");
+  return new Intl.DateTimeFormat(locale.value === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(parsed);
+}
+function time() { return new Intl.DateTimeFormat(locale.value === "en" ? "en-US" : "zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date()); }
+function host() { try { return new URL(api.value?.url || settingsForm.url).host; } catch { return ""; } }
+function record(label) { activity.value.unshift({ label, at: time() }); activity.value = activity.value.slice(0, 12); }
+function humanError(error) {
+  if (error?.message === "NETWORK_ERROR") return locale.value === "en" ? "Cannot reach backend. Check URL, HTTPS, and CORS_ORIGINS." : "无法连接后端，请检查地址、HTTPS 和 CORS_ORIGINS 配置。";
+  if (error?.status === 401) return locale.value === "en" ? "Invalid admin key." : "admin key 无效。";
+  return error?.message || t("error");
+}
+function loadConnection() {
+  const url = localStorage.getItem(storage.url) || "";
+  const key = localStorage.getItem(storage.key) || "";
+  const remember = localStorage.getItem(storage.remember) !== "false";
+  Object.assign(connectForm, { url, key, remember });
+  Object.assign(settingsForm, { url, key, remember });
+  const savedLocale = localStorage.getItem(storage.locale);
+  if (savedLocale === "zh" || savedLocale === "en") locale.value = savedLocale;
+}
+function saveConnection() {
+  if (settingsForm.remember) {
+    localStorage.setItem(storage.url, settingsForm.url);
+    localStorage.setItem(storage.key, settingsForm.key);
+    localStorage.setItem(storage.remember, "true");
+  } else {
+    [storage.url, storage.key, storage.remember].forEach((key) => localStorage.removeItem(key));
+  }
+}
+function setLocale(value) { locale.value = value; localStorage.setItem(storage.locale, value); }
+
+async function connect(form = connectForm) {
+  connectionError.value = "";
+  const url = normalizeUrl(form.url);
+  const key = form.key.trim();
+  if (!url || !key) return;
+  loading.value = true;
+  const candidate = new OCEApi(url, key);
+  try {
+    const [, nextVersion, credentialResponse] = await Promise.all([candidate.health(), candidate.version(), candidate.credentials()]);
+    api.value = candidate;
+    version.value = nextVersion;
+    credentials.value = credentialResponse?.credentials || [];
+    Object.assign(settingsForm, { url, key, remember: form.remember });
+    saveConnection();
+    screen.value = "workspace";
+    activeView.value = "overview";
+    await refreshData();
+    ElNotification({ title: t("connected"), message: t("connectedSuccess", { host: host() }), type: "success", duration: 2600 });
+  } catch (error) { connectionError.value = humanError(error); } finally { loading.value = false; }
+}
+async function refreshData() {
+  if (!api.value) return;
+  loadingData.value = true;
+  try {
+    const [nextStats, nextQueue, nextCredentials] = await Promise.all([api.value.stats(), api.value.queue(), api.value.credentials()]);
+    stats.value = nextStats; queue.value = nextQueue; credentials.value = nextCredentials?.credentials || [];
+  } catch (error) { ElMessage.error(humanError(error)); } finally { loadingData.value = false; }
+}
+function disconnect() { api.value = null; version.value = null; stats.value = null; queue.value = null; credentials.value = []; screen.value = "connect"; }
+function changeView(view) { activeView.value = view; }
+function setForm(item) { Object.assign(credentialForm, defaultCredential(), item || {}, { api_key: "" }); }
+function openNewCredential() { editingCredential.value = null; setForm(); credentialDialog.value = true; }
+function openEditCredential(item) { editingCredential.value = item; setForm(item); credentialDialog.value = true; }
+function credentialPayload(isUpdate) {
+  const payload = { ...credentialForm, provider: credentialForm.provider || null, embed_endpoint: credentialForm.embed_endpoint || null, embed_model: credentialForm.embed_model || null, rerank_endpoint: credentialForm.rerank_endpoint || null, rerank_model: credentialForm.rerank_model || null, note: credentialForm.note || null, rate_limit: credentialForm.rate_limit === "" ? null : credentialForm.rate_limit };
+  delete payload.id;
+  if (isUpdate && !payload.api_key) delete payload.api_key;
+  return payload;
+}
+async function saveCredential() {
+  try { await credentialFormRef.value.validate(); } catch { return; }
+  credentialSubmitting.value = true;
+  try {
+    if (editingCredential.value) await api.value.updateCredential(editingCredential.value.id, credentialPayload(true));
+    else await api.value.createCredential(credentialPayload(false));
+    credentialDialog.value = false; await refreshData(); record(editingCredential.value ? t("updated") : t("created")); ElMessage.success(editingCredential.value ? t("updated") : t("created"));
+  } catch (error) { ElMessage.error(humanError(error)); } finally { credentialSubmitting.value = false; }
+}
+function openDuplicate(item) { Object.assign(duplicateForm, { id: item.id, name: `${item.name} copy`, api_key: "" }); duplicateDialog.value = true; }
+async function duplicateCredential() {
+  if (!duplicateForm.name.trim() || !duplicateForm.api_key) return;
+  duplicateSubmitting.value = true;
+  try { await api.value.duplicateCredential(duplicateForm.id, { name: duplicateForm.name.trim(), api_key: duplicateForm.api_key }); duplicateDialog.value = false; await refreshData(); record(t("copied")); ElMessage.success(t("copied")); } catch (error) { ElMessage.error(humanError(error)); } finally { duplicateSubmitting.value = false; }
+}
+async function removeCredential(item) {
+  try {
+    await ElMessageBox.confirm(t("confirmDelete", { name: item.name }), t("confirm"), { type: "warning", confirmButtonText: t("remove"), cancelButtonText: t("cancel") });
+    await api.value.deleteCredential(item.id); await refreshData(); record(`${t("deleted")} · ${item.name}`); ElMessage.success(t("deleted"));
+  } catch (error) { if (error !== "cancel" && error !== "close") ElMessage.error(humanError(error)); }
+}
+async function reloadCredentials() { operationLoading.reload = true; try { const result = await api.value.reloadCredentials(); await refreshData(); record(t("refreshed")); ElMessage.success(`${t("refreshed")} · ${result.pool_size || 0}`); } catch (error) { ElMessage.error(humanError(error)); } finally { operationLoading.reload = false; } }
+async function resetQueue() {
+  try { await ElMessageBox.confirm(t("confirmReset"), t("confirm"), { type: "warning", confirmButtonText: t("resetQueue"), cancelButtonText: t("cancel") }); operationLoading.reset = true; const result = await api.value.resetQueue({ mode: queueForm.mode, requeue: queueForm.requeue }); await refreshData(); record(t("resetQueue")); ElMessage.success(t("queueResetDone", { count: result.requeued || 0 })); } catch (error) { if (error !== "cancel" && error !== "close") ElMessage.error(humanError(error)); } finally { operationLoading.reset = false; }
+}
+async function requeueStale() { operationLoading.stale = true; try { const result = await api.value.requeueStale({ stale_hours: Number(staleForm.stale_hours), limit: Number(staleForm.limit) }); await refreshData(); record(t("requeueStale")); ElMessage.success(t("queued", { count: result.requeued_count || 0 })); } catch (error) { ElMessage.error(humanError(error)); } finally { operationLoading.stale = false; } }
+async function runGc() {
+  const execute = async () => { operationLoading.gc = true; try { gcResult.value = await api.value.gc({ ttl_days: Number(gcForm.ttl_days), dry_run: gcForm.dry_run, limit: Number(gcForm.limit) }); record(gcForm.dry_run ? t("gcPreviewDone") : t("gcDone")); ElMessage.success(gcForm.dry_run ? t("gcPreviewDone") : t("gcDone")); } catch (error) { ElMessage.error(humanError(error)); } finally { operationLoading.gc = false; } };
+  if (gcForm.dry_run) return execute();
+  try { await ElMessageBox.confirm(t("confirmGc"), t("confirm"), { type: "warning", confirmButtonText: t("runGc"), cancelButtonText: t("cancel") }); await execute(); } catch (error) { if (error !== "cancel" && error !== "close") ElMessage.error(humanError(error)); }
+}
+async function saveSettings() { await connect(settingsForm); }
+function clearLocal() { [storage.url, storage.key, storage.remember].forEach((key) => localStorage.removeItem(key)); Object.assign(connectForm, { url: "", key: "", remember: true }); Object.assign(settingsForm, { url: "", key: "", remember: true }); disconnect(); }
+const credentialRules = computed(() => ({ name: [{ required: true, message: "Required", trigger: "blur" }], api_key: [{ required: !editingCredential.value, message: "Required", trigger: "blur" }] }));
+onMounted(() => { loadConnection(); if (connectForm.url && connectForm.key) connect(connectForm); });
+</script>
+
+<template>
+  <el-config-provider :locale="elementLocale">
+    <div v-if="screen === 'connect'" class="connect-page">
+      <div class="connect-shell">
+        <div class="brand brand-large"><img :src="logoUrl" alt="" /><span>OCE <em>Admin</em></span></div>
+        <el-card class="connect-card" shadow="never">
+          <div class="overline">CONTROL PLANE / 01</div>
+          <h1>{{ $t('connect') }}<br /><span>OpenContextEngine</span></h1>
+          <p class="connect-lede">{{ $t('instanceHealth') }}</p>
+          <el-form :model="connectForm" label-position="top" @submit.prevent="connect()">
+            <el-form-item :label="$t('backendUrl')" required><el-input v-model="connectForm.url" type="url" placeholder="https://oce.example.com" size="large" /><div class="field-help">{{ $t('urlHint') }}</div></el-form-item>
+            <el-form-item :label="$t('adminKey')" required><el-input v-model="connectForm.key" :type="showConnectKey ? 'text' : 'password'" placeholder="Bearer token" size="large"><template #suffix><el-button link @click="showConnectKey = !showConnectKey">{{ showConnectKey ? $t('hide') : $t('show') }}</el-button></template></el-input></el-form-item>
+            <el-checkbox v-model="connectForm.remember">{{ $t('remember') }}</el-checkbox>
+            <el-button class="connect-button" type="primary" native-type="submit" size="large" :loading="loading" :icon="Connection">{{ loading ? $t('connecting') : $t('connect') }}</el-button>
+            <el-alert v-if="connectionError" class="connect-error" :title="connectionError" type="error" :closable="false" show-icon />
+          </el-form>
+          <div class="connect-foot"><el-icon><Lock /></el-icon>{{ $t('keyHint') }}</div>
+        </el-card>
+        <div class="connect-meta"><span>OpenContextEngine</span><span>·</span><span>Vite + Element Plus</span></div>
+      </div>
+    </div>
+
+    <el-container v-else class="app-shell">
+      <h1 class="sr-only">OCE Admin</h1>
+      <el-aside class="app-aside" width="238px">
+        <div class="aside-top"><div class="brand"><img :src="logoUrl" alt="" /><span>OCE <em>Admin</em></span></div><el-tag class="instance-tag" type="success" effect="dark" round><span class="pulse-dot"></span>{{ host() }}</el-tag></div>
+        <el-menu class="app-menu" :default-active="activeView" @select="changeView">
+          <div class="menu-caption">WORKSPACE</div>
+          <el-menu-item v-for="(item, index) in navItems.slice(0, 3)" :key="item.key" :index="item.key"><el-icon><component :is="item.icon" /></el-icon><span>{{ item.label }}</span><small>0{{ index + 1 }}</small></el-menu-item>
+          <div class="menu-caption menu-caption-spaced">INSTANCE</div>
+          <el-menu-item :index="navItems[3].key"><el-icon><component :is="navItems[3].icon" /></el-icon><span>{{ navItems[3].label }}</span><small>04</small></el-menu-item>
+        </el-menu>
+        <div class="aside-bottom"><div class="api-status"><span class="pulse-dot"></span><div><strong>{{ $t('connected') }}</strong><small>oce {{ version?.version || '--' }}</small></div></div><el-button class="disconnect-button" text :icon="SwitchButton" @click="disconnect">{{ $t('disconnect') }}</el-button></div>
+      </el-aside>
+      <el-container class="content-shell">
+        <el-header class="topbar"><div class="breadcrumb"><span>OCE Admin</span><el-icon><ArrowRight /></el-icon><strong>{{ currentTitle }}</strong></div><div class="top-actions"><span class="sync-label">{{ loadingData ? $t('syncing') : $t('syncAt', { time: time() }) }}</span><el-button circle :icon="Refresh" :loading="loadingData" :aria-label="$t('refresh')" @click="refreshData" /><el-dropdown @command="setLocale"><el-button circle><span class="locale-code">{{ locale.toUpperCase() }}</span></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="zh">简体中文</el-dropdown-item><el-dropdown-item command="en">English</el-dropdown-item></el-dropdown-menu></template></el-dropdown><el-avatar class="admin-avatar" :size="32">A</el-avatar></div></el-header>
+        <el-main class="main-area">
+          <section v-show="activeView === 'overview'" class="view-section">
+            <div class="page-heading"><div><div class="overline">{{ $t('systemPulse') }} / 24H</div><h2>{{ $t('overview') }}</h2><p>{{ $t('instanceHealth') }}</p></div><el-button type="primary" plain :icon="Refresh" :loading="loadingData" @click="refreshData">{{ $t('refreshStatus') }}</el-button></div>
+            <el-row :gutter="14" class="metric-row"><el-col :xs="12" :sm="6"><el-card class="metric-card accent" shadow="never"><el-statistic :title="$t('apiCalls')" :value="stats?.api_calls?.count || 0" /><div class="metric-foot"><span>{{ number(stats?.api_calls?.error_count) }} {{ $t('errors') }}</span><b>{{ Number(stats?.api_calls?.avg_latency_ms || 0).toFixed(1) }}ms {{ $t('avg') }}</b></div></el-card></el-col><el-col :xs="12" :sm="6"><el-card class="metric-card" shadow="never"><el-statistic :title="$t('retrievalRequests')" :value="stats?.retrieval?.count || 0" /><div class="metric-foot"><span>{{ ((stats?.retrieval?.empty_rate || 0) * 100).toFixed(1) }}% {{ $t('emptyRate') }}</span><span>{{ $t('last24h') }}</span></div></el-card></el-col><el-col :xs="12" :sm="6"><el-card class="metric-card" shadow="never"><el-statistic :title="$t('tokens')" :value="stats?.tokens_total || 0" group-separator="," /><div class="metric-foot"><span>{{ (stats?.tokens || []).length }} {{ $t('categories') }}</span><span>{{ $t('last24h') }}</span></div></el-card></el-col><el-col :xs="12" :sm="6"><el-card class="metric-card" shadow="never"><el-statistic :title="$t('queuePending')" :value="totalQueue" /><div class="metric-foot"><span>{{ queue?.enabled ? $t('workerEnabled') : $t('workerDisabled') }}</span><span>{{ $t('dbPending') }}</span></div></el-card></el-col></el-row>
+            <el-row :gutter="14"><el-col :xs="24" :lg="15"><el-card class="panel-card runtime-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('runtime') }}</div><h3>{{ $t('instanceStatus') }}</h3></div><el-tag type="success" effect="plain" round>{{ $t('online') }}</el-tag></div></template><el-row :gutter="16"><el-col :span="6"><div class="runtime-stat"><span>Service</span><strong>{{ $t('online') }}</strong><small>v{{ version?.version || '--' }}</small></div></el-col><el-col :span="6"><div class="runtime-stat"><span>{{ $t('worker') }}</span><strong>{{ queue?.enabled ? $t('online') : $t('offline') }}</strong><small>{{ number(queue?.main_size) }} {{ $t('mainQueue') }}</small></div></el-col><el-col :span="6"><div class="runtime-stat"><span>{{ $t('credentialsPool') }}</span><strong>{{ number(activeCredentialCount) }}</strong><small>{{ $t('activeRows') }}</small></div></el-col><el-col :span="6"><div class="runtime-stat"><span>{{ $t('lastCheck') }}</span><strong>{{ time() }}</strong><small>HTTP / {{ version?.version || '--' }}</small></div></el-col></el-row><div class="endpoint-line"><span class="pulse-dot"></span><code>{{ api?.url }}</code><span>{{ $t('authenticated') }}</span></div></el-card></el-col><el-col :xs="24" :lg="9"><el-card class="panel-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('resource') }}</div><h3>{{ $t('resource') }}</h3></div><el-icon class="panel-icon"><Monitor /></el-icon></div></template><div class="resource-list"><div><div class="resource-label"><span>{{ $t('memory') }}</span><b>{{ Number(resource?.mem_percent || 0).toFixed(1) }}%</b></div><el-progress :aria-label="$t('memory')" :percentage="Math.min(resource?.mem_percent || 0, 100)" :show-text="false" :stroke-width="7" /></div><div><div class="resource-label"><span>{{ $t('cpu') }}</span><b>{{ Number(resource?.cpu_percent || 0).toFixed(1) }}%</b></div><el-progress :aria-label="$t('cpu')" status="exception" :percentage="Math.min(resource?.cpu_percent || 0, 100)" :show-text="false" :stroke-width="7" /></div><div><div class="resource-label"><span>{{ $t('disk') }}</span><b>{{ diskPercent.toFixed(1) }}%</b></div><el-progress :aria-label="$t('disk')" :percentage="diskPercent" :show-text="false" :stroke-width="7" /></div></div><div class="panel-foot">{{ resource?.ts ? `${$t('sampled')} ${date(resource.ts)}` : $t('noData') }}</div></el-card></el-col></el-row>
+            <el-row :gutter="14"><el-col :xs="24" :lg="15"><el-card class="panel-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('usageMix') }}</div><h3>{{ $t('tokenUsage') }}</h3></div><span class="muted">{{ $t('total') }} {{ number(stats?.tokens_total) }}</span></div></template><el-empty v-if="!tokenRows.length" :description="$t('noData')" :image-size="55" /><div v-else class="token-list"><div v-for="row in tokenRows" :key="row.kind" class="token-row"><span>{{ row.kind }}</span><b>{{ number(row.total_tokens) }}</b><el-progress :aria-label="`${row.kind} ${$t('tokens')}`" :percentage="row.share" :show-text="false" :stroke-width="7" /></div></div></el-card></el-col><el-col :xs="24" :lg="9"><el-card class="panel-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('queue') }}</div><h3>{{ $t('queue') }}</h3></div><el-button link type="primary" @click="activeView = 'operations'">{{ $t('manage') }} <el-icon><ArrowRight /></el-icon></el-button></div></template><el-row :gutter="12" class="queue-summary"><el-col :span="8"><span>{{ $t('mainQueue') }}</span><b>{{ number(queue?.main_size) }}</b></el-col><el-col :span="8"><span>{{ $t('inflight') }}</span><b>{{ number(queue?.inflight) }}</b></el-col><el-col :span="8"><span>{{ $t('dbPending') }}</span><b>{{ number(queue?.db_pending) }}</b></el-col></el-row><el-progress :aria-label="$t('queuePending')" :percentage="totalQueue ? 100 : 0" status="exception" :show-text="false" :stroke-width="7" /><div class="panel-foot">{{ queue?.enabled ? $t('workerEnabled') : $t('workerDisabled') }}</div></el-card></el-col></el-row>
+          </section>
+
+          <section v-show="activeView === 'credentials'" class="view-section"><div class="page-heading"><div><div class="overline">{{ $t('providerAccess') }} / {{ credentials.length }} ROWS</div><h2>{{ $t('credentials') }}</h2><p>{{ $t('providerDescription') }}</p></div><div class="heading-actions"><el-button plain :icon="RefreshLeft" :loading="operationLoading.reload" @click="reloadCredentials">{{ $t('reload') }}</el-button><el-button type="primary" :icon="Plus" @click="openNewCredential">{{ $t('addCredential') }}</el-button></div></div><el-card class="table-card" shadow="never"><div class="table-toolbar"><el-input v-model="searchQuery" :placeholder="$t('searchCredentials')" :prefix-icon="Search" clearable /><el-select v-model="statusFilter" :placeholder="$t('status')" style="width: 145px"><el-option value="all" :label="$t('allStatus')" /><el-option value="active" :label="$t('active')" /><el-option value="disabled" :label="$t('disabled')" /></el-select><span class="toolbar-spacer"></span><span class="muted">{{ filteredCredentials.length }} {{ $t('matching') }}</span></div><el-table v-if="filteredCredentials.length" :data="filteredCredentials" row-key="id" stripe><el-table-column :label="$t('name')" min-width="190"><template #default="{ row }"><div class="credential-name"><el-avatar shape="square" :size="34">{{ row.name?.slice(0, 1).toUpperCase() }}</el-avatar><div><strong>{{ row.name }}</strong><small>key ••••{{ row.api_key_last4 }}</small></div></div></template></el-table-column><el-table-column :label="$t('provider')" min-width="180"><template #default="{ row }"><strong>{{ row.provider || $t('customProvider') }}</strong><small class="table-subtext">{{ row.embed_model || row.rerank_model || $t('modelNotSet') }}</small></template></el-table-column><el-table-column :label="$t('status')" width="120"><template #default="{ row }"><el-tag :type="row.status === 'active' ? 'success' : 'info'" effect="light" round>{{ row.status }}</el-tag></template></el-table-column><el-table-column prop="priority" :label="$t('priority')" width="100" /><el-table-column :label="$t('config')" width="135"><template #default="{ row }"><span>{{ row.dimensions }}d · {{ row.timeout_seconds }}s</span></template></el-table-column><el-table-column :label="$t('lastUsed')" width="145"><template #default="{ row }"><span class="muted">{{ date(row.last_used_at) }}</span></template></el-table-column><el-table-column :label="$t('actions')" width="145" fixed="right"><template #default="{ row }"><el-button text circle :icon="EditPen" :aria-label="$t('edit')" @click="openEditCredential(row)" /><el-button text circle :icon="CopyDocument" :aria-label="$t('duplicate')" @click="openDuplicate(row)" /><el-button text circle type="danger" :icon="Delete" :aria-label="$t('remove')" @click="removeCredential(row)" /></template></el-table-column></el-table><el-empty v-else :description="credentials.length ? $t('noData') : $t('noCredentials')" :image-size="80"><el-button type="primary" :icon="Plus" @click="openNewCredential">{{ $t('addCredential') }}</el-button></el-empty></el-card></section>
+
+          <section v-show="activeView === 'operations'" class="view-section"><div class="page-heading"><div><div class="overline">{{ $t('maintenance') }}</div><h2>{{ $t('operations') }}</h2><p>{{ $t('operationsHint') }}</p></div><el-tag type="warning" effect="light" round><el-icon><Warning /></el-icon>{{ $t('caution') }}</el-tag></div><el-row :gutter="14"><el-col :xs="24" :lg="12"><el-card class="panel-card operation-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('workerQueue') }}</div><h3>{{ $t('queueManagement') }}</h3></div><el-icon class="panel-icon"><List /></el-icon></div></template><el-row :gutter="15" class="operation-stats"><el-col :span="8"><span>{{ $t('mainQueue') }}</span><b>{{ number(queue?.main_size) }}</b></el-col><el-col :span="8"><span>{{ $t('inflight') }}</span><b>{{ number(queue?.inflight) }}</b></el-col><el-col :span="8"><span>{{ $t('dbPending') }}</span><b>{{ number(queue?.db_pending) }}</b></el-col></el-row><el-divider /><el-form label-position="top"><el-form-item :label="$t('resetMode')"><el-select v-model="queueForm.mode"><el-option value="sync" :label="$t('sync')" /><el-option value="purge" :label="$t('purge')" /></el-select></el-form-item><el-checkbox v-model="queueForm.requeue">{{ $t('requeuePending') }}</el-checkbox><el-button class="form-action" type="danger" plain :loading="operationLoading.reset" :icon="RefreshLeft" @click="resetQueue">{{ $t('resetQueue') }}</el-button><el-divider /><el-row :gutter="10"><el-col :span="9"><el-form-item :label="$t('staleHours')"><el-input-number v-model="staleForm.stale_hours" :min="1" :max="8760" controls-position="right" /></el-form-item></el-col><el-col :span="9"><el-form-item :label="$t('limit')"><el-input-number v-model="staleForm.limit" :min="1" :max="10000" controls-position="right" /></el-form-item></el-col><el-col :span="6" class="action-col"><el-button type="primary" plain :loading="operationLoading.stale" :icon="Clock" @click="requeueStale">{{ $t('requeueStale') }}</el-button></el-col></el-row></el-form></el-card></el-col><el-col :xs="24" :lg="12"><el-card class="panel-card operation-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('storageLifecycle') }}</div><h3>{{ $t('garbageCollection') }}</h3></div><el-icon class="panel-icon"><Archive /></el-icon></div></template><p class="operation-intro">{{ $t('gcHint') }}</p><el-form label-position="top"><el-row :gutter="10"><el-col :span="12"><el-form-item :label="$t('ttlDays')"><el-input-number v-model="gcForm.ttl_days" :min="1" :max="3650" controls-position="right" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('limit')"><el-input-number v-model="gcForm.limit" :min="1" :max="100000" controls-position="right" /></el-form-item></el-col></el-row><el-checkbox v-model="gcForm.dry_run">{{ $t('dryRun') }}</el-checkbox><el-button class="form-action" type="primary" :loading="operationLoading.gc" :icon="gcForm.dry_run ? Search : Delete" @click="runGc">{{ $t('runGc') }}</el-button></el-form><el-alert v-if="gcResult" class="gc-result" type="success" :closable="false" show-icon><template #title>{{ gcResult.dry_run ? $t('previewDone') : $t('cleanupDone') }}</template><div>{{ $t('expired') }} chains {{ gcResult.expired_chains || 0 }} · {{ $t('expired') }} blobs {{ gcResult.expired_blobs || 0 }} · {{ gcResult.dry_run ? $t('deletable') + ' ' + (gcResult.deletable_blobs || 0) : $t('deletedCount') + ' ' + (gcResult.deleted_blobs || 0) }} · {{ $t('skippedInflight') }} {{ gcResult.skipped_inflight || 0 }}</div></el-alert></el-card></el-col></el-row><el-card class="panel-card activity-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('activity') }}</div><h3>{{ $t('sessionActivity') }}</h3></div><el-button link @click="activity = []">{{ $t('clear') }}</el-button></div></template><el-empty v-if="!activity.length" :description="$t('noActivity')" :image-size="55" /><el-timeline v-else><el-timeline-item v-for="item in activity" :key="`${item.at}-${item.label}`" :timestamp="item.at" type="success"><strong>{{ item.label }}</strong></el-timeline-item></el-timeline></el-card></section>
+
+          <section v-show="activeView === 'settings'" class="view-section"><div class="page-heading"><div><div class="overline">{{ $t('instanceConnection') }}</div><h2>{{ $t('settings') }}</h2><p>{{ $t('connectionInfo') }}</p></div></div><el-row :gutter="14"><el-col :xs="24" :lg="12"><el-card class="panel-card settings-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('connection') }}</div><h3>{{ $t('connection') }}</h3></div><el-tag type="success" effect="plain" round>{{ $t('connected') }}</el-tag></div></template><el-form label-position="top"><el-form-item :label="$t('backendUrl')"><el-input v-model="settingsForm.url" type="url" /></el-form-item><el-form-item :label="$t('adminKey')"><el-input v-model="settingsForm.key" :type="showSettingsKey ? 'text' : 'password'"><template #suffix><el-button link @click="showSettingsKey = !showSettingsKey">{{ showSettingsKey ? 'Hide' : 'Show' }}</el-button></template></el-input></el-form-item><el-checkbox v-model="settingsForm.remember">{{ $t('remember') }}</el-checkbox><div class="form-actions"><el-button type="primary" :icon="Connection" @click="saveSettings">{{ $t('saveReconnect') }}</el-button><el-button plain :icon="Delete" @click="clearLocal">{{ $t('clearLocal') }}</el-button></div></el-form></el-card></el-col><el-col :xs="24" :lg="12"><el-card class="panel-card settings-card" shadow="never"><template #header><div class="panel-header"><div><div class="overline">{{ $t('security') }}</div><h3>{{ $t('browserSecurity') }}</h3></div><el-icon class="panel-icon"><Lock /></el-icon></div></template><el-alert v-for="item in ['security1', 'security2', 'security3', 'security4']" :key="item" :title="$t(item)" :type="item === 'security4' ? 'warning' : 'success'" :closable="false" show-icon class="security-alert" /><div class="origin-box"><span>{{ $t('pageOrigin') }}</span><code>{{ pageOrigin }}</code></div></el-card></el-col></el-row></section>
+        </el-main>
+      </el-container>
+    </el-container>
+
+    <el-dialog v-model="credentialDialog" :title="editingCredential ? $t('editCredential') : $t('addCredential')" width="min(760px, calc(100vw - 30px))" destroy-on-close><el-form ref="credentialFormRef" :model="credentialForm" :rules="credentialRules" label-position="top" class="credential-form"><el-divider content-position="left">{{ $t('identity') }}</el-divider><el-row :gutter="14"><el-col :span="12"><el-form-item :label="$t('name')" prop="name"><el-input v-model="credentialForm.name" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('provider')"><el-input v-model="credentialForm.provider" placeholder="siliconflow" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('status')"><el-select v-model="credentialForm.status"><el-option value="active" :label="$t('active')" /><el-option value="disabled" :label="$t('disabled')" /></el-select></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('priority')"><el-input-number v-model="credentialForm.priority" :min="0" :max="100000" controls-position="right" /></el-form-item></el-col></el-row><el-divider content-position="left">{{ $t('modelsSecret') }}</el-divider><el-row :gutter="14"><el-col :span="24"><el-form-item :label="$t('apiKey')" prop="api_key"><el-input v-model="credentialForm.api_key" type="password" show-password :placeholder="editingCredential ? $t('apiKeyHintEdit') : $t('apiKeyHintNew')" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('embeddingModel')"><el-input v-model="credentialForm.embed_model" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('rerankModel')"><el-input v-model="credentialForm.rerank_model" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('embeddingEndpoint')"><el-input v-model="credentialForm.embed_endpoint" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('rerankEndpoint')"><el-input v-model="credentialForm.rerank_endpoint" /></el-form-item></el-col></el-row><el-divider content-position="left">{{ $t('runtimeLimits') }}</el-divider><el-row :gutter="14"><el-col v-for="item in [{key:'dimensions',label:'dimensions'},{key:'max_batch_size',label:'batchSize'},{key:'max_batch_chars',label:'batchChars'},{key:'max_input_chars',label:'inputChars'},{key:'input_overlap_chars',label:'overlapChars'},{key:'timeout_seconds',label:'timeout'},{key:'rate_limit',label:'rateLimit'}]" :key="item.key" :xs="12" :sm="8"><el-form-item :label="$t(item.label)"><el-input-number v-model="credentialForm[item.key]" :min="0" controls-position="right" /></el-form-item></el-col></el-row><el-divider content-position="left">{{ $t('notes') }}</el-divider><el-form-item :label="$t('note')"><el-input v-model="credentialForm.note" type="textarea" :rows="2" /></el-form-item></el-form><template #footer><el-button @click="credentialDialog = false">{{ $t('cancel') }}</el-button><el-button type="primary" :loading="credentialSubmitting" :icon="Check" @click="saveCredential">{{ editingCredential ? $t('saveChanges') : $t('save') }}</el-button></template></el-dialog>
+    <el-dialog v-model="duplicateDialog" :title="$t('duplicate')" width="min(440px, calc(100vw - 30px))"><p class="dialog-intro">{{ $t('cloneHint') }}</p><el-form label-position="top"><el-form-item :label="$t('newName')" required><el-input v-model="duplicateForm.name" /></el-form-item><el-form-item :label="$t('apiKey')" required><el-input v-model="duplicateForm.api_key" type="password" show-password /></el-form-item></el-form><template #footer><el-button @click="duplicateDialog = false">{{ $t('cancel') }}</el-button><el-button type="primary" :loading="duplicateSubmitting" :icon="CopyDocument" @click="duplicateCredential">{{ $t('createCopy') }}</el-button></template></el-dialog>
+  </el-config-provider>
+</template>
