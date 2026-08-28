@@ -1,0 +1,33 @@
+# OCE Admin
+
+OpenContextEngine 的独立静态运维面板。它由 Vite 构建，可直接部署到 GitHub Pages；浏览器直接请求你填写的 OCE 后端，不经过中间代理。
+
+## 本地开发
+
+```bash
+npm install
+npm run dev
+```
+
+生产构建：
+
+```bash
+npm run build
+npm run preview
+```
+
+默认 GitHub Pages 项目路径是 `/oce-admin/`。如果仓库名或自定义域名不同，可通过 `VITE_BASE_PATH=/` 覆盖：
+
+```bash
+VITE_BASE_PATH=/ npm run build
+```
+
+## 后端配置
+
+GitHub Pages 和 OCE 后端是不同来源时，后端需要设置：
+
+```env
+CORS_ORIGINS=https://<github-user>.github.io
+```
+
+多个来源使用逗号分隔。面板中的 admin key 仅存于当前浏览器 localStorage（不写入仓库、URL 或构建产物）。
