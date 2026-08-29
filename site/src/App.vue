@@ -1040,7 +1040,7 @@ onMounted(() => {
                       <div>
                         <strong>{{ row.name }}</strong
                         ><small
-                          >{{ kindLabel(row.kind) }} · key ••••{{
+                          >{{ kindLabel(row.kind) }} · {{ $t("keyLabel") }} ••••{{
                             row.api_key_last4
                           }}</small
                         >
