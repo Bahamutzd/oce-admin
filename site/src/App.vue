@@ -694,7 +694,7 @@ onMounted(() => {
           <div class="brand">
             <img :src="logoUrl" alt="" /><span>OCE <em>Admin</em></span>
           </div>
-          <el-tag class="instance-tag" type="success" effect="dark" round
+          <el-tag class="instance-tag" type="success" effect="dark"
             ><span class="pulse-dot"></span>{{ host() }}</el-tag
           >
         </div>
@@ -863,7 +863,7 @@ onMounted(() => {
                         <div class="overline">{{ $t("runtime") }}</div>
                         <h3>{{ $t("instanceStatus") }}</h3>
                       </div>
-                      <el-tag type="success" effect="plain" round>{{
+                      <el-tag type="success" effect="plain">{{
                         $t("online")
                       }}</el-tag>
                     </div></template
@@ -1130,7 +1130,6 @@ onMounted(() => {
                     ><el-tag
                       :type="row.status === 'active' ? 'success' : 'info'"
                       effect="light"
-                      round
                       >{{
                         row.status === "active" ? $t("active") : $t("disabled")
                       }}</el-tag
@@ -1201,7 +1200,7 @@ onMounted(() => {
                 <h2>{{ $t("operations") }}</h2>
                 <p>{{ $t("operationsHint") }}</p>
               </div>
-              <el-tag type="warning" effect="light" round
+              <el-tag type="warning" effect="light"
                 ><el-icon><Warning /></el-icon>{{ $t("caution") }}</el-tag
               >
             </div>
@@ -1397,7 +1396,7 @@ onMounted(() => {
                         <div class="overline">{{ $t("connection") }}</div>
                         <h3>{{ $t("connection") }}</h3>
                       </div>
-                      <el-tag type="success" effect="plain" round>{{
+                      <el-tag type="success" effect="plain">{{
                         $t("connected")
                       }}</el-tag>
                     </div></template

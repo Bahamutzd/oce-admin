@@ -1,4 +1,6 @@
 :root {
+  --el-border-radius-base: 2px;
+  --el-border-radius-small: 2px;
   --el-color-primary: #08706f;
   --el-color-primary-light-3: #3a9392;
   --el-color-primary-light-5: #75b4b3;
@@ -33,7 +35,9 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .brand-large { color: var(--oce-navy); font-size: 20px; margin-bottom: 25px; }
 .connect-page .brand em { color: var(--oce-teal-dark); }
 .brand-large img { width: 37px; height: 37px; }
-.connect-card { overflow: hidden; border: 1px solid rgba(255,255,255,.88); border-radius: 8px; background: rgba(251,253,251,.93); box-shadow: 0 30px 80px rgba(18, 40, 42, .13); }
+.connect-card { overflow: hidden; border: 1px solid rgba(255,255,255,.88); border-radius: 0; background: rgba(251,253,251,.93); box-shadow: 0 30px 80px rgba(18, 40, 42, .13); }
+.el-dialog, .el-message-box, .el-notification { border-radius: 0; }
+.el-tag { border-radius: 2px; }
 .connect-card .el-card__body { padding: 42px; }
 .overline { color: var(--oce-teal-dark); font-family: "SFMono-Regular", Consolas, monospace; font-size: 10px; letter-spacing: .13em; text-transform: uppercase; }
 .connect-card h1 { color: var(--oce-navy); font-size: clamp(32px, 7vw, 48px); letter-spacing: -.065em; line-height: 1.03; margin: 13px 0 10px; }
@@ -55,7 +59,7 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .instance-tag { align-self: flex-start; margin-top: 25px; background: #153438; border: 0; color: #9ed8cc; font-family: "SFMono-Regular", Consolas, monospace; font-size: 10px; }
 .pulse-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #55c7ae; box-shadow: 0 0 0 3px rgba(85,199,174,.14); margin-right: 7px; }
 .app-menu { flex: 1; border-right: 0; background: transparent; margin-top: 12px; }
-.app-menu .el-menu-item { height: 43px; color: #9fb5b6; border-radius: 5px; font-size: 12px; font-weight: 600; margin: 2px 0; }
+.app-menu .el-menu-item { height: 43px; color: #9fb5b6; border-radius: 0; font-size: 12px; font-weight: 600; margin: 2px 0; }
 .app-menu .el-menu-item .el-icon { color: #6f898a; }
 .app-menu .el-menu-item small { color: #6f898a; font-family: "SFMono-Regular", Consolas, monospace; font-size: 9px; margin-left: auto; }
 .app-menu .el-menu-item:hover { color: #fff; background: #142532; }
@@ -83,7 +87,7 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .page-heading h2 { color: var(--oce-navy); font-size: 32px; letter-spacing: -.06em; line-height: 1.1; margin: 8px 0 7px; }
 .heading-actions { display: flex; gap: 9px; }
 .metric-row { margin-bottom: 14px; }
-.metric-card, .panel-card, .table-card { border: 1px solid var(--oce-line); border-radius: 6px; background: var(--oce-paper); box-shadow: none; }
+.metric-card, .panel-card, .table-card { border: 1px solid var(--oce-line); border-radius: 0; background: var(--oce-paper); box-shadow: none; }
 .metric-card { min-height: 142px; }
 .metric-card.accent { border-top: 3px solid var(--oce-teal); }
 .metric-card .el-card__body { padding: 18px 20px 16px; }
