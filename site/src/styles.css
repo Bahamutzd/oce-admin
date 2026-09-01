@@ -131,6 +131,8 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .table-card .el-table th.el-table__cell { color: var(--oce-muted); font-family: "SFMono-Regular", Consolas, monospace; font-size: 9px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
 .table-card .el-table td.el-table__cell, .table-card .el-table th.el-table__cell { padding: 14px 12px; }
 .credential-name { display: flex; align-items: center; gap: 10px; }
+.credential-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 128px; white-space: nowrap; }
+.credential-actions .el-button { flex: 0 0 32px; margin-left: 0; }
 .credential-name strong, .credential-name small { display: block; }
 .credential-name strong { color: var(--oce-navy); font-size: 12px; }
 .credential-name small { color: var(--oce-muted); font-family: "SFMono-Regular", Consolas, monospace; font-size: 9px; margin-top: 2px; }

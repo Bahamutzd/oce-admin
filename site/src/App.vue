@@ -1156,28 +1156,29 @@ onMounted(() => {
                   ></el-table-column
                 ><el-table-column
                   :label="$t('actions')"
-                  width="145"
+                  width="176"
                   fixed="right"
                   ><template #default="{ row }"
-                    ><el-button
-                      text
-                      circle
-                      :icon="EditPen"
-                      :aria-label="$t('edit')"
-                      @click="openEditCredential(row)" /><el-button
-                      text
-                      circle
-                      :icon="CopyDocument"
-                      :aria-label="$t('duplicate')"
-                      @click="openDuplicate(row)" /><el-button
-                      text
-                      circle
-                      type="danger"
-                      :icon="Delete"
-                      :aria-label="$t('remove')"
-                      @click="
-                        removeCredential(row)
-                      " /></template></el-table-column></el-table
+                    ><div class="credential-actions">
+                      <el-button
+                        text
+                        circle
+                        :icon="EditPen"
+                        :aria-label="$t('edit')"
+                        @click="openEditCredential(row)" /><el-button
+                        text
+                        circle
+                        :icon="CopyDocument"
+                        :aria-label="$t('duplicate')"
+                        @click="openDuplicate(row)" /><el-button
+                        text
+                        circle
+                        type="danger"
+                        :icon="Delete"
+                        :aria-label="$t('remove')"
+                        @click="removeCredential(row)"
+                      />
+                    </div></template></el-table-column></el-table
               ><el-empty
                 v-else
                 :description="
