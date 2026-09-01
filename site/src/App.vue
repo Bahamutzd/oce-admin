@@ -55,6 +55,7 @@ const showSettingsKey = ref(false);
 const credentialDialog = ref(false);
 const duplicateDialog = ref(false);
 const editingCredential = ref(null);
+const duplicateSourceKind = ref("");
 const credentialFormRef = ref(null);
 const credentialSubmitting = ref(false);
 const duplicateSubmitting = ref(false);
@@ -80,7 +81,38 @@ const settingsForm = reactive({
 const queueForm = reactive({ mode: "sync", requeue: true });
 const staleForm = reactive({ stale_hours: 24, limit: 100 });
 const gcForm = reactive({ ttl_days: 30, limit: 1000, dry_run: true });
-const duplicateForm = reactive({ id: null, name: "", api_key: "" });
+function defaultDuplicate() {
+  return {
+    id: null,
+    name: "",
+    api_key: "",
+    kind: "",
+    provider: "",
+    status: "",
+    priority: null,
+    endpoint: "",
+    model: "",
+    timeout_seconds: null,
+    rate_limit: null,
+    note: "",
+    dimensions: null,
+    max_batch_size: null,
+    max_batch_chars: null,
+    max_input_chars: null,
+    input_overlap_chars: null,
+    top_n: null,
+    min_score: null,
+    tpm_limit: null,
+    max_candidates: null,
+    output_top_k: null,
+    snippet_chars: null,
+    num_rewrites: null,
+  };
+}
+const duplicateForm = reactive(defaultDuplicate());
+const duplicateEffectiveKind = computed(
+  () => duplicateForm.kind || duplicateSourceKind.value,
+);
 
 function defaultCredential() {
   return {
@@ -406,21 +438,57 @@ async function saveCredential() {
   }
 }
 function openDuplicate(item) {
+  duplicateSourceKind.value = item.kind || "";
   Object.assign(duplicateForm, {
+    ...defaultDuplicate(),
     id: item.id,
     name: t("copyName", { name: item.name }),
-    api_key: "",
   });
   duplicateDialog.value = true;
 }
+function duplicatePayload() {
+  const payload = {};
+  const commonFields = [
+    "name",
+    "api_key",
+    "kind",
+    "provider",
+    "status",
+    "priority",
+    "endpoint",
+    "model",
+    "timeout_seconds",
+    "rate_limit",
+    "note",
+  ];
+  const kindFields = {
+    embed: [
+      "dimensions",
+      "max_batch_size",
+      "max_batch_chars",
+      "max_input_chars",
+      "input_overlap_chars",
+    ],
+    rerank: ["top_n", "min_score", "tpm_limit"],
+    llm_rerank: ["max_candidates", "output_top_k", "snippet_chars"],
+    query_rewrite: ["num_rewrites"],
+  };
+  [...commonFields, ...(kindFields[duplicateEffectiveKind.value] || [])].forEach(
+    (key) => {
+      const value = duplicateForm[key];
+      if (value !== "" && value !== null && value !== undefined)
+        payload[key] = value;
+    },
+  );
+  return payload;
+}
 async function duplicateCredential() {
-  if (!duplicateForm.name.trim() || !duplicateForm.api_key) return;
   duplicateSubmitting.value = true;
   try {
-    await api.value.duplicateCredential(duplicateForm.id, {
-      name: duplicateForm.name.trim(),
-      api_key: duplicateForm.api_key,
-    });
+    const payload = duplicatePayload();
+    if (typeof payload.name === "string") payload.name = payload.name.trim();
+    if (!payload.name) delete payload.name;
+    await api.value.duplicateCredential(duplicateForm.id, payload);
     duplicateDialog.value = false;
     await refreshData();
     record(t("copied"));
@@ -1583,16 +1651,133 @@ onMounted(() => {
     <el-dialog
       v-model="duplicateDialog"
       :title="$t('duplicate')"
-      width="min(440px, calc(100vw - 30px))"
+      width="min(760px, calc(100vw - 30px))"
+      destroy-on-close
       ><p class="dialog-intro">{{ $t("cloneHint") }}</p>
-      <el-form label-position="top"
-        ><el-form-item :label="$t('newName')" required
-          ><el-input v-model="duplicateForm.name" /></el-form-item
-        ><el-form-item :label="$t('apiKey')" required
-          ><el-input
-            v-model="duplicateForm.api_key"
-            type="password"
-            show-password /></el-form-item></el-form
+      <el-form label-position="top" class="credential-form"
+        ><el-divider content-position="left">{{ $t("identity") }}</el-divider
+        ><el-row :gutter="14"
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('newName')"
+              ><el-input v-model="duplicateForm.name" :placeholder="$t('inheritSource')" /></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('kind')"
+              ><el-select
+                v-model="duplicateForm.kind"
+                :placeholder="$t('inheritSource')"
+                ><el-option
+                  v-for="option in kindOptions"
+                  :key="option.value"
+                  :value="option.value"
+                  :label="option.label" /></el-select></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('provider')"
+              ><el-input v-model="duplicateForm.provider" :placeholder="$t('inheritSource')" /></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('status')"
+              ><el-select
+                v-model="duplicateForm.status"
+                :placeholder="$t('inheritSource')"
+                ><el-option
+                  value="active"
+                  :label="$t('active')" /><el-option
+                  value="disabled"
+                  :label="$t('disabled')" /></el-select></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('priority')"
+              ><el-input-number
+                v-model="duplicateForm.priority"
+                :min="0"
+                :max="100000"
+                controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider content-position="left">{{ $t("connectionConfig") }}</el-divider
+        ><el-row :gutter="14"
+          ><el-col :span="24"
+            ><el-form-item :label="$t('apiKey')"
+              ><el-input
+                v-model="duplicateForm.api_key"
+                type="password"
+                show-password
+                :placeholder="$t('apiKeyHintClone')" /></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('endpoint')"
+              ><el-input v-model="duplicateForm.endpoint" :placeholder="$t('inheritSource')" /></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('model')"
+              ><el-input v-model="duplicateForm.model" :placeholder="$t('inheritSource')" /></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('timeout')"
+              ><el-input-number
+                v-model="duplicateForm.timeout_seconds"
+                :min="1"
+                :max="3600"
+                controls-position="right" /></el-form-item></el-col
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('rateLimit')"
+              ><el-input-number
+                v-model="duplicateForm.rate_limit"
+                :min="0"
+                controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider
+          v-if="duplicateEffectiveKind === 'embed'"
+          content-position="left"
+          >{{ $t("embeddingLimits") }}</el-divider
+        ><el-row v-if="duplicateEffectiveKind === 'embed'" :gutter="14"
+          ><el-col
+            v-for="item in [
+              { key: 'dimensions', label: 'dimensions' },
+              { key: 'max_batch_size', label: 'maxBatchSize' },
+              { key: 'max_batch_chars', label: 'maxBatchChars' },
+              { key: 'max_input_chars', label: 'maxInputChars' },
+              { key: 'input_overlap_chars', label: 'inputOverlapChars' },
+            ]"
+            :key="item.key"
+            :xs="12"
+            :sm="8"
+            ><el-form-item :label="$t(item.label)"
+              ><el-input-number
+                v-model="duplicateForm[item.key]"
+                :min="0"
+                controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider
+          v-if="duplicateEffectiveKind === 'rerank'"
+          content-position="left"
+          >{{ $t("rerankConfig") }}</el-divider
+        ><el-row v-if="duplicateEffectiveKind === 'rerank'" :gutter="14"
+          ><el-col :xs="12" :sm="8"
+            ><el-form-item :label="$t('topN')"
+              ><el-input-number v-model="duplicateForm.top_n" :min="0" controls-position="right" /></el-form-item></el-col
+          ><el-col :xs="12" :sm="8"
+            ><el-form-item :label="$t('minScore')"
+              ><el-input-number v-model="duplicateForm.min_score" :min="0" :max="1" :step="0.01" controls-position="right" /></el-form-item></el-col
+          ><el-col :xs="12" :sm="8"
+            ><el-form-item :label="$t('tpmLimit')"
+              ><el-input-number v-model="duplicateForm.tpm_limit" :min="0" controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider
+          v-if="duplicateEffectiveKind === 'llm_rerank'"
+          content-position="left"
+          >{{ $t("llmRerankConfig") }}</el-divider
+        ><el-row v-if="duplicateEffectiveKind === 'llm_rerank'" :gutter="14"
+          ><el-col :xs="12" :sm="8"
+            ><el-form-item :label="$t('maxCandidates')"
+              ><el-input-number v-model="duplicateForm.max_candidates" :min="0" controls-position="right" /></el-form-item></el-col
+          ><el-col :xs="12" :sm="8"
+            ><el-form-item :label="$t('outputTopK')"
+              ><el-input-number v-model="duplicateForm.output_top_k" :min="0" controls-position="right" /></el-form-item></el-col
+          ><el-col :xs="12" :sm="8"
+            ><el-form-item :label="$t('snippetChars')"
+              ><el-input-number v-model="duplicateForm.snippet_chars" :min="0" controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider
+          v-if="duplicateEffectiveKind === 'query_rewrite'"
+          content-position="left"
+          >{{ $t("rewriteConfig") }}</el-divider
+        ><el-row v-if="duplicateEffectiveKind === 'query_rewrite'" :gutter="14"
+          ><el-col :xs="24" :sm="12"
+            ><el-form-item :label="$t('numRewrites')"
+              ><el-input-number v-model="duplicateForm.num_rewrites" :min="0" controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider content-position="left">{{ $t("notes") }}</el-divider
+        ><el-form-item :label="$t('note')"
+          ><el-input v-model="duplicateForm.note" type="textarea" :rows="2" :placeholder="$t('inheritSource')" /></el-form-item></el-form
       ><template #footer
         ><el-button @click="duplicateDialog = false">{{
           $t("cancel")
