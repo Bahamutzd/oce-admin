@@ -176,6 +176,9 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .stage-row .el-progress-bar__outer, .storage-row .el-progress-bar__outer { background: #e7eeeb; }
 .stage-row .el-progress-bar__inner { background: var(--oce-teal); }
 .storage-row .el-progress-bar__inner { background: var(--oce-coral); }
+.vector-card .el-alert { margin-bottom: 16px; }
+.vector-summary { margin-bottom: 19px; }
+.vector-card .runtime-stat { min-height: 48px; }
 .query-text { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inline-error { padding: 20px 22px; color: #b54735; font-size: 12px; }
 .danger-text { color: #b54735; font-weight: 700; }
