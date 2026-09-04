@@ -31,4 +31,12 @@ export class OCEApi {
   resetQueue(payload) { return this.request("/admin/queue/reset", { method: "POST", body: JSON.stringify(payload) }); }
   requeueStale(payload) { return this.request("/admin/queue/requeue-stale", { method: "POST", body: JSON.stringify(payload) }); }
   gc(payload) { return this.request("/admin/gc", { method: "POST", body: JSON.stringify(payload) }); }
+  reportApiCalls(windowHours = 24, bucket = "hour") { return this.request(`/admin/reports/api-calls?window_hours=${windowHours}&bucket=${bucket}`); }
+  reportRetrieval(windowHours = 24, bucket = "hour") { return this.request(`/admin/reports/retrieval?window_hours=${windowHours}&bucket=${bucket}`); }
+  reportSlowQueries(windowHours = 24, limit = 50) { return this.request(`/admin/reports/retrieval/slow-queries?window_hours=${windowHours}&limit=${limit}`); }
+  reportEmptyQueries(windowHours = 24, limit = 50) { return this.request(`/admin/reports/retrieval/empty-queries?window_hours=${windowHours}&limit=${limit}`); }
+  reportTokens(windowHours = 24, bucket = "hour") { return this.request(`/admin/reports/tokens?window_hours=${windowHours}&bucket=${bucket}`); }
+  reportIndexInventory() { return this.request("/admin/reports/index-inventory"); }
+  reportResources(windowHours = 24, bucket = "hour") { return this.request(`/admin/reports/resources?window_hours=${windowHours}&bucket=${bucket}`); }
+  reportStorage() { return this.request("/admin/reports/storage"); }
 }

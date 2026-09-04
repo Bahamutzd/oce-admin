@@ -27,6 +27,7 @@ import {
   Warning,
 } from "@element-plus/icons-vue";
 import { OCEApi, normalizeUrl } from "./api";
+import ReportsView from "./ReportsView.vue";
 
 const { t, locale } = useI18n();
 const logoUrl = new URL("../assets/oce-mark.svg", import.meta.url).href;
@@ -50,6 +51,22 @@ const stats = ref(null);
 const queue = ref(null);
 const credentials = ref([]);
 const activity = ref([]);
+const activeReportTab = ref("overview");
+const reportWindow = ref(24);
+const reports = reactive({
+  apiCalls: null,
+  retrieval: null,
+  slowQueries: null,
+  emptyQueries: null,
+  tokens: null,
+  inventory: null,
+  resources: null,
+  storage: null,
+  loading: { apiCalls: false, retrieval: false, slowQueries: false, emptyQueries: false, tokens: false, inventory: false, resources: false, storage: false },
+  errors: { apiCalls: "", retrieval: "", slowQueries: "", emptyQueries: "", tokens: "", inventory: "", resources: "", storage: "" },
+  fetched: false,
+  snapshotAt: 0,
+});
 const showConnectKey = ref(false);
 const showSettingsKey = ref(false);
 const credentialDialog = ref(false);
@@ -145,10 +162,61 @@ function defaultCredential() {
 const credentialForm = reactive(defaultCredential());
 const navItems = computed(() => [
   { key: "overview", label: t("overview"), icon: TrendCharts },
+  { key: "reports", label: t("reports"), icon: List },
   { key: "credentials", label: t("credentials"), icon: Key },
   { key: "operations", label: t("operations"), icon: Tools },
   { key: "settings", label: t("settings"), icon: Setting },
 ]);
+const reportBucket = computed(() => (Number(reportWindow.value) > 168 ? "day" : "hour"));
+const reportTabs = computed(() => [
+  { key: "overview", label: t("reportOverview") },
+  { key: "quality", label: t("retrievalQuality") },
+  { key: "tokens", label: t("tokenUsage") },
+  { key: "inventory", label: t("indexAssets") },
+  { key: "storage", label: t("capacityStorage") },
+]);
+const reportApiBuckets = computed(() => filledBuckets(reports.apiCalls, { count: 0, error_count: 0, avg_latency_ms: 0, p50_latency_ms: 0, p95_latency_ms: 0 }));
+const reportRetrievalBuckets = computed(() => filledBuckets(reports.retrieval, { count: 0, empty_count: 0, empty_rate: 0, avg_hit_count: 0, avg_total_ms: 0, p95_total_ms: 0 }));
+const reportResourceBuckets = computed(() => reports.resources?.buckets?.length ? filledBuckets(reports.resources, { avg_cpu_percent: 0, max_cpu_percent: 0, avg_mem_percent: 0, max_mem_rss_bytes: 0, disk_data_bytes: 0, disk_free_bytes: 0 }) : []);
+const reportTokenKinds = computed(() => {
+  const rows = reports.tokens?.buckets || [];
+  return [...new Set(rows.map((row) => row.kind).filter(Boolean))];
+});
+const reportTokenBuckets = computed(() => {
+  const report = reports.tokens;
+  if (!report) return [];
+  const bucket = report.bucket || reportBucket.value;
+  const source = Array.isArray(report.buckets) ? report.buckets : [];
+  const grouped = new Map();
+  source.forEach((row) => {
+    const stamp = bucketFloor(row.ts, bucket);
+    if (stamp === null) return;
+    const item = grouped.get(stamp) || { ts: new Date(stamp).toISOString() };
+    item[row.kind] = Number(item[row.kind] || 0) + Number(row.total_tokens || 0);
+    grouped.set(stamp, item);
+  });
+  const step = bucket === "day" ? 24 : 1;
+  const count = Math.max(1, Math.ceil(Number(report.window_hours || reportWindow.value) / step));
+  const latest = bucketFloor(Date.now(), bucket);
+  const filled = Object.fromEntries(reportTokenKinds.value.map((kind) => [kind, 0]));
+  return Array.from({ length: count }, (_, index) => {
+    const stamp = latest - (count - 1 - index) * step * 3600000;
+    return { ts: new Date(stamp).toISOString(), ...filled, ...(grouped.get(stamp) || {}) };
+  });
+});
+const reportStages = computed(() => (reports.retrieval?.stages || []).slice().sort((a, b) => Number(b.avg_ms || 0) - Number(a.avg_ms || 0)));
+const reportEndpointRows = computed(() => (reports.apiCalls?.endpoints || []).slice().sort((a, b) => Number(b.p95_latency_ms || 0) - Number(a.p95_latency_ms || 0)));
+const reportTokenModels = computed(() => (reports.tokens?.models || []).slice().sort((a, b) => Number(b.total_tokens || 0) - Number(a.total_tokens || 0)));
+const reportTokenCredentials = computed(() => (reports.tokens?.credentials || []).slice().sort((a, b) => Number(b.total_tokens || 0) - Number(a.total_tokens || 0)));
+const reportMaxStage = computed(() => Math.max(1, ...reportStages.value.map((row) => Number(row.avg_ms || 0))));
+const reportMaxStorage = computed(() => Math.max(1, ...((reports.storage?.tables || []).map((row) => Number(row.bytes || 0)))));
+const reportDiskClass = computed(() => {
+  const days = reports.resources?.disk_days_until_full;
+  if (days === null || days === undefined || !Number.isFinite(Number(days))) return "normal";
+  if (Number(days) < 7) return "danger";
+  if (Number(days) < 30) return "warning";
+  return "normal";
+});
 const kindOptions = computed(() => [
   { value: "embed", label: t("kindEmbed") },
   { value: "rerank", label: t("kindRerank") },
@@ -226,6 +294,75 @@ function number(value) {
     locale.value === "en" ? "en-US" : "zh-CN",
   );
 }
+function compactNumber(value) {
+  const amount = Number(value || 0);
+  if (Math.abs(amount) >= 1e9) return `${(amount / 1e9).toFixed(1)}B`;
+  if (Math.abs(amount) >= 1e6) return `${(amount / 1e6).toFixed(1)}M`;
+  if (Math.abs(amount) >= 1e3) return `${(amount / 1e3).toFixed(1)}K`;
+  return number(amount);
+}
+function bytes(value) {
+  const amount = Number(value || 0);
+  if (!amount) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  const index = Math.min(Math.floor(Math.log(amount) / Math.log(1024)), units.length - 1);
+  return `${index ? (amount / 1024 ** index).toFixed(amount / 1024 ** index >= 10 ? 0 : 1) : amount} ${units[index]}`;
+}
+function pct(value) { return `${(Number(value || 0) * 100).toFixed(1)}%`; }
+function bucketFloor(value, bucket) {
+  const parsed = new Date(value).getTime();
+  if (!Number.isFinite(parsed)) return null;
+  const dateValue = new Date(parsed);
+  return bucket === "day"
+    ? Date.UTC(dateValue.getUTCFullYear(), dateValue.getUTCMonth(), dateValue.getUTCDate())
+    : Date.UTC(dateValue.getUTCFullYear(), dateValue.getUTCMonth(), dateValue.getUTCDate(), dateValue.getUTCHours());
+}
+function filledBuckets(report, fields = {}) {
+  if (!report) return [];
+  const bucket = report.bucket || reportBucket.value;
+  const step = bucket === "day" ? 24 : 1;
+  const count = Math.max(1, Math.ceil(Number(report.window_hours || reportWindow.value) / step));
+  const source = Array.isArray(report.buckets) ? report.buckets : [];
+  const mapped = new Map(source.map((item) => [bucketFloor(item.ts, bucket), item]));
+  const latest = bucketFloor(Date.now(), bucket);
+  return Array.from({ length: count }, (_, index) => {
+    const stamp = latest - (count - 1 - index) * step * 3600000;
+    return { ts: new Date(stamp).toISOString(), ...(fields), ...(mapped.get(stamp) || {}) };
+  });
+}
+function bucketLabel(ts, bucket) {
+  const options = bucket === "day"
+    ? { month: "short", day: "numeric", timeZone: "UTC" }
+    : { hour: "2-digit", minute: "2-digit" };
+  const formatted = new Intl.DateTimeFormat(locale.value === "en" ? "en-US" : "zh-CN", options).format(new Date(ts));
+  return bucket === "day" ? `${formatted} UTC` : formatted;
+}
+function stageLabel(stage) { return String(stage || "").replaceAll("_", " "); }
+async function loadReports(force = false) {
+  if (!api.value) return;
+  if (!force && reports.fetched && reports.snapshotAt && Date.now() - reports.snapshotAt < 300000) return;
+  const windowHours = Math.min(720, Math.max(1, Number(reportWindow.value) || 24));
+  const bucket = reportBucket.value;
+  const requests = {
+    apiCalls: () => api.value.reportApiCalls(windowHours, bucket),
+    retrieval: () => api.value.reportRetrieval(windowHours, bucket),
+    slowQueries: () => api.value.reportSlowQueries(windowHours, 50),
+    emptyQueries: () => api.value.reportEmptyQueries(windowHours, 50),
+    tokens: () => api.value.reportTokens(windowHours, bucket),
+    inventory: () => api.value.reportIndexInventory(),
+    resources: () => api.value.reportResources(windowHours, bucket),
+    storage: () => api.value.reportStorage(),
+  };
+  await Promise.all(Object.entries(requests).map(async ([key, request]) => {
+    reports.loading[key] = true;
+    reports.errors[key] = "";
+    try { reports[key] = await request(); }
+    catch (error) { reports.errors[key] = humanError(error); }
+    finally { reports.loading[key] = false; }
+  }));
+  reports.fetched = true;
+  reports.snapshotAt = Date.now();
+}
 function date(value) {
   if (!value) return t("never");
   const parsed = new Date(value);
@@ -270,6 +407,15 @@ function humanError(error) {
   if (error?.status === 401)
     return locale.value === "en" ? "Invalid admin key." : "admin key 无效。";
   return error?.message || t("error");
+}
+function resetReports() {
+  ["apiCalls", "retrieval", "slowQueries", "emptyQueries", "tokens", "inventory", "resources", "storage"].forEach((key) => {
+    reports[key] = null;
+    reports.loading[key] = false;
+    reports.errors[key] = "";
+  });
+  reports.fetched = false;
+  reports.snapshotAt = 0;
 }
 function loadConnection() {
   const storedUrl = localStorage.getItem(storage.url);
@@ -317,6 +463,7 @@ async function connect(form = connectForm) {
       candidate.credentials(),
     ]);
     api.value = candidate;
+    resetReports();
     version.value = nextVersion;
     credentials.value = credentialResponse?.credentials || [];
     Object.assign(settingsForm, { url, key, remember: form.remember });
@@ -360,10 +507,12 @@ function disconnect() {
   stats.value = null;
   queue.value = null;
   credentials.value = [];
+  resetReports();
   screen.value = "connect";
 }
 function changeView(view) {
   activeView.value = view;
+  if (view === "reports") loadReports();
 }
 function setForm(item) {
   Object.assign(credentialForm, defaultCredential(), item || {}, {
@@ -704,7 +853,7 @@ onMounted(() => {
           @select="changeView"
           ><div class="menu-caption">{{ $t("workspace") }}</div>
           <el-menu-item
-            v-for="(item, index) in navItems.slice(0, 3)"
+            v-for="(item, index) in navItems.slice(0, 4)"
             :key="item.key"
             :index="item.key"
             ><el-icon><component :is="item.icon" /></el-icon
@@ -714,10 +863,10 @@ onMounted(() => {
           <div class="menu-caption menu-caption-spaced">
             {{ $t("instance") }}
           </div>
-          <el-menu-item :index="navItems[3].key"
-            ><el-icon><component :is="navItems[3].icon" /></el-icon
-            ><span>{{ navItems[3].label }}</span
-            ><small>04</small></el-menu-item
+          <el-menu-item :index="navItems[4].key"
+            ><el-icon><component :is="navItems[4].icon" /></el-icon
+            ><span>{{ navItems[4].label }}</span
+            ><small>05</small></el-menu-item
           ></el-menu
         >
         <div class="aside-bottom">
@@ -1048,6 +1197,26 @@ onMounted(() => {
               ></el-row
             >
           </section>
+          <ReportsView
+            v-if="activeView === 'reports'"
+            v-model:active-tab="activeReportTab"
+            v-model:window-hours="reportWindow"
+            :reports="reports"
+            :bucket="reportBucket"
+            :api-buckets="reportApiBuckets"
+            :retrieval-buckets="reportRetrievalBuckets"
+            :resource-buckets="reportResourceBuckets"
+            :token-buckets="reportTokenBuckets"
+            :token-kinds="reportTokenKinds"
+            :stages="reportStages"
+            :endpoint-rows="reportEndpointRows"
+            :token-models="reportTokenModels"
+            :token-credentials="reportTokenCredentials"
+            :max-stage="reportMaxStage"
+            :max-storage="reportMaxStorage"
+            :disk-class="reportDiskClass"
+            @refresh="loadReports"
+          />
           <section v-show="activeView === 'credentials'" class="view-section">
             <div class="page-heading">
               <div>
