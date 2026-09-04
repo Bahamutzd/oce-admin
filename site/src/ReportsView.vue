@@ -91,7 +91,7 @@ function linePoints(rows, field, max) {
   }).join(" ");
 }
 function chooseTab(value) { emit("update:activeTab", value); }
-function chooseWindow(value) { emit("update:windowHours", Number(value)); emit("refresh"); }
+function chooseWindow(value) { emit("update:windowHours", Number(value)); emit("refresh", true); }
 function errorFor(key) { return props.reports.errors?.[key] || ""; }
 function loadingFor(key) { return Boolean(props.reports.loading?.[key]); }
 </script>
