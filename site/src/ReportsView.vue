@@ -39,6 +39,7 @@ const tabs = computed(() => [
   { value: "storage", label: t("capacityStorage") },
 ]);
 const reportTitle = computed(() => tabs.value.find((tab) => tab.value === props.activeTab)?.label || t("reports"));
+const reportErrorMessage = computed(() => Object.values(props.reports.errors || {}).find(Boolean) || "");
 const apiTotal = computed(() => props.apiBuckets.reduce((sum, row) => sum + Number(row.count || 0), 0));
 const apiErrors = computed(() => props.apiBuckets.reduce((sum, row) => sum + Number(row.error_count || 0), 0));
 const retrievalTotal = computed(() => props.retrievalBuckets.reduce((sum, row) => sum + Number(row.count || 0), 0));
@@ -113,7 +114,7 @@ function loadingFor(key) { return Boolean(props.reports.loading?.[key]); }
       </div>
     </div>
 
-    <el-alert v-if="errorFor('apiCalls') || errorFor('retrieval')" class="report-alert" type="warning" :closable="false" show-icon :title="errorFor('apiCalls') || errorFor('retrieval')" />
+    <el-alert v-if="reportErrorMessage" class="report-alert" type="warning" :closable="false" show-icon :title="reportErrorMessage" />
 
     <div v-show="activeTab === 'overview'" class="report-tab-content">
       <el-row :gutter="14" class="metric-row">
