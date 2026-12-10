@@ -1,9 +1,9 @@
 <script setup>
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Check, Delete, EditPen, Plus, VideoPause, VideoPlay } from "@element-plus/icons-vue";
-import { PATHS, pathCoveredWithout, pathPatch, pathPriority } from "./channelPriorities.js";
+import { PATHS, isEmptyPriority, pathCoveredWithout, pathPatch, pathPriority } from "./channelPriorities.js";
 
 // 模型分组区：按嵌入 / 重排分两栏展示分组卡片，含组内渠道与运行时统计。
 // 状态（分组、凭据、运行时统计）由 App.vue 持有；本组件只负责展示和分组本身的增删改。
@@ -100,19 +100,32 @@ async function removeGroup(group) {
 
 // ---- 嵌入渠道在检索 / 建索引两条路径上的优先级：各填一个数字，空 = 这条路径不用；改了即保存并热加载 ----
 const pathLabel = { query: "pathQueryShort", index: "pathIndexShort" };
-// 输入框的草稿值（key = 渠道 id + 路径）。没有草稿时显示服务端的值；提交失败或被拦下时丢弃草稿即回到服务端值。
+// 刚保存成功、服务端返回的渠道记录（凭据列表刷新前用它，避免下一次保存按旧值计算而覆盖上一次）。
+const savedRecords = reactive({});
+// 渠道的最新状态：刚保存返回的记录与分组数据里的记录，取 updated_at 较新者。
+function latest(channel) {
+  const fromProps = props.credentials.find((c) => c.id === channel.id) || channel;
+  const saved = savedRecords[channel.id];
+  if (!saved) return fromProps;
+  return Date.parse(saved.updated_at || 0) >= Date.parse(fromProps.updated_at || 0) ? saved : fromProps;
+}
+// 输入框的草稿值（key = 渠道 id + 路径）。没有草稿时显示渠道的最新值；提交后、被拦下或与当前值相同时丢弃草稿。
 const drafts = reactive({});
 const savingKey = ref("");
+const commitTimers = {};
 const draftKey = (channel, path) => `${channel.id}:${path}`;
 function shownPriority(channel, path) {
   const key = draftKey(channel, path);
-  return key in drafts ? drafts[key] : pathPriority(channel, path);
+  return key in drafts ? drafts[key] : pathPriority(latest(channel), path);
 }
+// 新的输入会取消尚未执行的提交：等下一次失焦、回车或步进再提交，不把输入中途的值应用出去。
 function editPriority(channel, path, value) {
-  drafts[draftKey(channel, path)] = value ?? null;
+  const key = draftKey(channel, path);
+  clearTimeout(commitTimers[key]);
+  delete commitTimers[key];
+  drafts[key] = value ?? null;
 }
-// 输入框在失焦、回车或点步进按钮时触发 change；稍等片刻再提交，连点步进按钮只保存一次。
-const commitTimers = {};
+// 失焦、回车或步进按钮后稍等片刻再提交，连点步进按钮只保存一次。
 function scheduleCommit(group, channel, path) {
   const key = draftKey(channel, path);
   clearTimeout(commitTimers[key]);
@@ -121,7 +134,19 @@ function scheduleCommit(group, channel, path) {
     commitPriority(group, channel, path);
   }, 600);
 }
-// 与当前值相同则不提交；正在保存别的输入时稍后重试。
+// 分组数据刷新后，丢掉与最新值相同、且没有待提交的草稿（例如改了又改回原值时留下的）。
+watch(
+  () => props.credentials,
+  () => {
+    for (const key of Object.keys(drafts)) {
+      if (commitTimers[key] || savingKey.value === key) continue;
+      const [id, path] = key.split(":");
+      const channel = props.credentials.find((c) => String(c.id) === id);
+      if (!channel || (drafts[key] ?? null) === pathPriority(latest(channel), path)) delete drafts[key];
+    }
+  },
+);
+// 按渠道的最新状态计算补丁；与当前值相同则不提交；正在保存别的输入时稍后重试。
 async function commitPriority(group, channel, path) {
   const key = draftKey(channel, path);
   if (!(key in drafts)) return;
@@ -129,26 +154,26 @@ async function commitPriority(group, channel, path) {
     scheduleCommit(group, channel, path);
     return;
   }
+  const current = latest(channel);
   const value = drafts[key];
-  if ((value ?? null) === pathPriority(channel, path)) {
+  if ((value ?? null) === pathPriority(current, path)) {
     delete drafts[key];
     return;
   }
-  const off = value === null || value === undefined || value === "";
-  if (off && channel.status === "active" && !pathCoveredWithout(channelsOf(group), channel, path)) {
+  const siblings = channelsOf(group).map(latest);
+  let warning = "";
+  if (isEmptyPriority(value) && current.status === "active" && !pathCoveredWithout(siblings, current, path))
+    warning = t("pathNeedsChannel", { path: t(pathLabel[path]) });
+  const result = warning ? {} : pathPatch(current, path, value);
+  if (!result.patch) {
     delete drafts[key];
-    ElMessage.warning(t("pathNeedsChannel", { path: t(pathLabel[path]) }));
-    return;
-  }
-  const patch = pathPatch(channel, path, value);
-  if (!patch) {
-    delete drafts[key];
-    ElMessage.warning(t("pathBothOff"));
+    ElMessage.warning(warning || t(result.error));
     return;
   }
   savingKey.value = key;
   try {
-    await props.api.updateCredential(channel.id, patch);
+    const record = await props.api.updateCredential(current.id, result.patch);
+    if (record && record.id === current.id) savedRecords[current.id] = record;
     await reloadAfter("prioritySaved");
   } catch (error) {
     ElMessage.error(errorText(error));
@@ -294,9 +319,10 @@ async function saveGroup() {
                   <el-input-number
                     :model-value="shownPriority(c, path)"
                     size="small"
-                    :min="1"
+                    :min="0"
                     :max="100000"
                     :step="10"
+                    :precision="0"
                     :value-on-clear="null"
                     :placeholder="$t('pathOff')"
                     :disabled="savingKey === `${c.id}:${path}`"
@@ -304,6 +330,8 @@ async function saveGroup() {
                     :aria-label="`${c.name} ${$t(pathLabel[path])}`"
                     @update:model-value="(value) => editPriority(c, path, value)"
                     @change="scheduleCommit(group, c, path)"
+                    @blur="scheduleCommit(group, c, path)"
+                    @keyup.enter="scheduleCommit(group, c, path)"
                   />
                 </label>
               </div>

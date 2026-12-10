@@ -29,7 +29,14 @@ import {
 import { OCEApi, normalizeUrl } from "./api";
 import ReportsView from "./ReportsView.vue";
 import ModelGroups from "./ModelGroups.vue";
-import { PATHS, pathCoveredWithout, pathPatch, pathPriority } from "./channelPriorities.js";
+import {
+  PATHS,
+  isEmptyPriority,
+  pathCoveredWithout,
+  pathPatch,
+  pathPriority,
+  usesPath,
+} from "./channelPriorities.js";
 
 const { t, locale } = useI18n();
 const logoUrl = new URL("../assets/oce-mark.svg", import.meta.url).href;
@@ -628,20 +635,37 @@ function limitFields(kind) {
 const pathFormLabel = { query: "pathQueryPriority", index: "pathIndexPriority" };
 const pathShortLabel = { query: "pathQueryShort", index: "pathIndexShort" };
 const pathInputKey = ref(0);
-function setFormPathPriority(path, value) {
-  const off = value === null || value === undefined || value === "";
-  const editingId = editingCredential.value?.id;
+// 组内除正在编辑的这条外，没有启用渠道用于某条路径时返回该路径的提示（否则空串）。
+function pathCoverageWarning(path) {
+  const editingId = editingCredential.value?.id ?? -1;
   const groupChannels = credentials.value.filter((c) => c.group_id === credentialForm.group_id);
+  return pathCoveredWithout(groupChannels, { id: editingId }, path)
+    ? ""
+    : t("pathNeedsChannel", { path: t(pathShortLabel[path]) });
+}
+function setFormPathPriority(path, value) {
   let warning = "";
-  if (off && credentialForm.status === "active" && !pathCoveredWithout(groupChannels, { id: editingId ?? -1 }, path))
-    warning = t("pathNeedsChannel", { path: t(pathShortLabel[path]) });
-  const patch = warning ? null : pathPatch(credentialForm, path, value);
-  if (!patch) {
-    ElMessage.warning(warning || t("pathBothOff"));
+  if (isEmptyPriority(value) && credentialForm.status === "active") warning = pathCoverageWarning(path);
+  const result = warning ? {} : pathPatch(credentialForm, path, value);
+  if (!result.patch) {
+    ElMessage.warning(warning || t(result.error));
     pathInputKey.value += 1;
     return;
   }
-  Object.assign(credentialForm, patch);
+  Object.assign(credentialForm, result.patch);
+}
+const isEmbedGroupForm = computed(() => credentialForm.kind === "embed" && !!selectedCredentialGroup.value);
+// 保存前按最终的状态、分组与用途复验：启用的渠道不参与某条路径时，组内必须还有别的启用渠道走这条路径
+// （输入时的检查可能因随后改状态、换分组而失效）。返回提示或空串。
+function finalPathWarning() {
+  if (!isEmbedGroupForm.value || credentialForm.status !== "active") return "";
+  for (const path of PATHS) {
+    if (!usesPath(credentialForm, path)) {
+      const warning = pathCoverageWarning(path);
+      if (warning) return warning;
+    }
+  }
+  return "";
 }
 function prioritySummary(row) {
   return PATHS.map((path) => `${t(pathShortLabel[path])} ${pathPriority(row, path) ?? t("pathOff")}`).join(" · ");
@@ -696,6 +720,8 @@ function credentialPayload(isUpdate) {
     payload[key] = value === "" ? null : value;
   });
   if (isUpdate && !payload.api_key) delete payload.api_key;
+  // 用途只对嵌入分组渠道有意义；其它凭据一律写 all，免得以后加入分组时带着看不见的旧用途。
+  if (!isEmbedGroupForm.value) payload.purpose = "all";
   // query_priority：null = 不改（新建则与优先级相同）；编辑时清空需显式发 0。
   if (payload.query_priority === null || payload.query_priority === undefined) {
     if (isUpdate && editingCredential.value?.query_priority) payload.query_priority = 0;
@@ -712,6 +738,11 @@ async function saveCredential() {
   try {
     await credentialFormRef.value.validate();
   } catch {
+    return;
+  }
+  const pathWarning = finalPathWarning();
+  if (pathWarning) {
+    ElMessage.warning(pathWarning);
     return;
   }
   credentialSubmitting.value = true;
@@ -1873,9 +1904,10 @@ onMounted(() => {
                 ><el-input-number
                   :key="`${path}-${pathInputKey}`"
                   :model-value="pathPriority(credentialForm, path)"
-                  :min="1"
+                  :min="0"
                   :max="100000"
                   :step="10"
+                  :precision="0"
                   :value-on-clear="null"
                   :placeholder="$t('pathOff')"
                   controls-position="right"
