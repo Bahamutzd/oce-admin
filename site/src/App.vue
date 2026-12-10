@@ -78,6 +78,7 @@ const credentialDialog = ref(false);
 const duplicateDialog = ref(false);
 const editingCredential = ref(null);
 const duplicateSourceKind = ref("");
+const duplicateSourceGroupId = ref(null);
 const credentialFormRef = ref(null);
 const credentialSubmitting = ref(false);
 const duplicateSubmitting = ref(false);
@@ -573,18 +574,48 @@ function onCredentialKindChange() {
   if (selectedCredentialGroup.value && selectedCredentialGroup.value.kind !== credentialForm.kind)
     credentialForm.group_id = null;
 }
+function groupValuesText(group) {
+  if (!group) return "";
+  const parts = [];
+  const add = (label, value) => {
+    if (value !== null && value !== undefined && value !== "") parts.push(`${t(label)} ${value}`);
+  };
+  if (group.kind === "embed") {
+    add("dimensions", group.dimensions);
+    add("maxInputChars", group.max_input_chars);
+    add("inputOverlapChars", group.input_overlap_chars);
+  } else {
+    add("topN", group.top_n);
+    add("minScore", group.min_score);
+  }
+  return parts.length ? ` (${group.name}: ${parts.join(", ")})` : ` (${group.name})`;
+}
+// 复制对话框实际生效的分组：显式选了就用所选；未选（继承）且类型没改时沿用源凭据的分组。
+const duplicateEffectiveGroup = computed(() => {
+  const id =
+    duplicateForm.group_id === null || duplicateForm.group_id === undefined
+      ? duplicateForm.kind && duplicateForm.kind !== duplicateSourceKind.value
+        ? null
+        : duplicateSourceGroupId.value
+      : duplicateForm.group_id;
+  return id ? modelGroups.value.find((group) => group.id === id) || null : null;
+});
+function onDuplicateKindChange() {
+  // 换类型后原先选的分组类型不匹配，回到「继承」（类型变了则不再继承源分组）。
+  duplicateForm.group_id = null;
+}
 function isGroupKind(kind) {
   return kind === "embed" || kind === "rerank";
 }
 // 嵌入、重排都有的「限制」区字段；重排的批大小文案是「单次最多文档数」。
 function limitFields(kind) {
   const fields = [
-    { key: "rate_limit", label: "rateLimit" },
-    { key: "tpm_limit", label: "tpmLimit" },
-    { key: "max_concurrency", label: "maxConcurrency" },
-    { key: "max_batch_size", label: kind === "rerank" ? "maxDocsPerRequest" : "maxBatchSize" },
+    { key: "rate_limit", label: "rateLimitRpm", hint: "hintRpm" },
+    { key: "tpm_limit", label: "tpmLimit", hint: "hintTpm" },
+    { key: "max_concurrency", label: "maxConcurrency", hint: "hintConcurrency" },
+    { key: "max_batch_size", label: kind === "rerank" ? "maxDocsPerRequest" : "maxBatchSize", hint: "hintBatchSize" },
   ];
-  if (kind === "embed") fields.push({ key: "max_batch_chars", label: "maxBatchChars" });
+  if (kind === "embed") fields.push({ key: "max_batch_chars", label: "maxBatchChars", hint: "hintBatchChars" });
   return fields;
 }
 function openAddChannel(group) {
@@ -668,6 +699,7 @@ async function saveCredential() {
 }
 function openDuplicate(item) {
   duplicateSourceKind.value = item.kind || "";
+  duplicateSourceGroupId.value = item.group_id || null;
   Object.assign(duplicateForm, {
     ...defaultDuplicate(),
     id: item.id,
@@ -1388,7 +1420,7 @@ onMounted(() => {
                       row.endpoint
                     }}</small></template
                   ></el-table-column
-                ><el-table-column :label="$t('group')" min-width="130"
+                ><el-table-column :label="$t('group')" min-width="170" show-overflow-tooltip
                   ><template #default="{ row }"
                     ><span v-if="row.group_id">{{
                       groupNameById[row.group_id] || `#${row.group_id}`
@@ -1839,7 +1871,7 @@ onMounted(() => {
           type="info"
           :closable="false"
           show-icon
-          :title="$t('groupOwnsHint')" /><el-row v-if="isGroupKind(credentialForm.kind)" :gutter="14"
+          :title="`${$t('groupOwnsHint')}${groupValuesText(selectedCredentialGroup)}`" /><el-row v-if="isGroupKind(credentialForm.kind)" :gutter="14"
           ><el-col
             v-for="item in limitFields(credentialForm.kind)"
             :key="item.key"
@@ -1849,12 +1881,12 @@ onMounted(() => {
               ><el-input-number
                 v-model="credentialForm[item.key]"
                 :min="0"
-                controls-position="right" /></el-form-item></el-col></el-row
+                controls-position="right" /><div class="field-hint">{{ $t(item.hint) }}</div></el-form-item></el-col></el-row
         ><el-divider
-          v-if="credentialForm.kind === 'embed'"
+          v-if="credentialForm.kind === 'embed' && !selectedCredentialGroup"
           content-position="left"
           >{{ $t("embeddingLimits") }}</el-divider
-        ><el-row v-if="credentialForm.kind === 'embed'" :gutter="14"
+        ><el-row v-if="credentialForm.kind === 'embed' && !selectedCredentialGroup" :gutter="14"
           ><el-col
             v-for="item in [
               { key: 'dimensions', label: 'dimensions' },
@@ -1870,10 +1902,10 @@ onMounted(() => {
                 :min="0"
                 controls-position="right" /></el-form-item></el-col></el-row
         ><el-divider
-          v-if="credentialForm.kind === 'rerank'"
+          v-if="credentialForm.kind === 'rerank' && !selectedCredentialGroup"
           content-position="left"
           >{{ $t("rerankConfig") }}</el-divider
-        ><el-row v-if="credentialForm.kind === 'rerank'" :gutter="14"
+        ><el-row v-if="credentialForm.kind === 'rerank' && !selectedCredentialGroup" :gutter="14"
           ><el-col :xs="12" :sm="8"
             ><el-form-item :label="$t('topN')"
               ><el-input-number
@@ -1959,6 +1991,7 @@ onMounted(() => {
               ><el-select
                 v-model="duplicateForm.kind"
                 :placeholder="$t('inheritSource')"
+                @change="onDuplicateKindChange"
                 ><el-option
                   v-for="option in kindOptions"
                   :key="option.value"
@@ -2023,7 +2056,13 @@ onMounted(() => {
         ><el-divider v-if="isGroupKind(duplicateEffectiveKind)" content-position="left">{{
           $t("limits")
         }}</el-divider
-        ><el-row v-if="isGroupKind(duplicateEffectiveKind)" :gutter="14"
+        ><el-alert
+          v-if="duplicateEffectiveGroup"
+          class="group-owns-hint"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="`${$t('groupOwnsHint')}${groupValuesText(duplicateEffectiveGroup)}`" /><el-row v-if="isGroupKind(duplicateEffectiveKind)" :gutter="14"
           ><el-col
             v-for="item in limitFields(duplicateEffectiveKind)"
             :key="item.key"
@@ -2033,12 +2072,12 @@ onMounted(() => {
               ><el-input-number
                 v-model="duplicateForm[item.key]"
                 :min="0"
-                controls-position="right" /></el-form-item></el-col></el-row
+                controls-position="right" /><div class="field-hint">{{ $t(item.hint) }}</div></el-form-item></el-col></el-row
         ><el-divider
-          v-if="duplicateEffectiveKind === 'embed'"
+          v-if="duplicateEffectiveKind === 'embed' && !duplicateEffectiveGroup"
           content-position="left"
           >{{ $t("embeddingLimits") }}</el-divider
-        ><el-row v-if="duplicateEffectiveKind === 'embed'" :gutter="14"
+        ><el-row v-if="duplicateEffectiveKind === 'embed' && !duplicateEffectiveGroup" :gutter="14"
           ><el-col
             v-for="item in [
               { key: 'dimensions', label: 'dimensions' },
@@ -2054,10 +2093,10 @@ onMounted(() => {
                 :min="0"
                 controls-position="right" /></el-form-item></el-col></el-row
         ><el-divider
-          v-if="duplicateEffectiveKind === 'rerank'"
+          v-if="duplicateEffectiveKind === 'rerank' && !duplicateEffectiveGroup"
           content-position="left"
           >{{ $t("rerankConfig") }}</el-divider
-        ><el-row v-if="duplicateEffectiveKind === 'rerank'" :gutter="14"
+        ><el-row v-if="duplicateEffectiveKind === 'rerank' && !duplicateEffectiveGroup" :gutter="14"
           ><el-col :xs="12" :sm="8"
             ><el-form-item :label="$t('topN')"
               ><el-input-number v-model="duplicateForm.top_n" :min="0" controls-position="right" /></el-form-item></el-col
