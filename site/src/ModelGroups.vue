@@ -3,6 +3,7 @@ import { computed, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Check, Delete, EditPen, Plus, VideoPause, VideoPlay } from "@element-plus/icons-vue";
+import { PATHS, ROLES, pathCoveredWithout, roleOf, rolePatch } from "./channelRoles.js";
 
 // 模型分组区：按嵌入 / 重排分两栏展示分组卡片，含组内渠道与运行时统计。
 // 状态（分组、凭据、运行时统计）由 App.vue 持有；本组件只负责展示和分组本身的增删改。
@@ -94,6 +95,33 @@ async function removeGroup(group) {
     emit("changed");
   } catch (error) {
     if (error !== "cancel" && error !== "close") ElMessage.error(errorText(error));
+  }
+}
+
+// ---- 嵌入渠道的用途：检索 / 建索引各选「主用 / 备用 / 不用」，改了立即保存并热加载 ----
+const pathLabel = { query: "roleQuery", index: "roleIndex" };
+const roleLabel = { primary: "rolePrimary", backup: "roleBackup", off: "roleOff" };
+const roleBusyId = ref(null);
+async function setRole(group, channel, path, role) {
+  if (role === roleOf(channel, path)) return;
+  if (role === "off" && channel.status === "active" && !pathCoveredWithout(channelsOf(group), channel, path)) {
+    ElMessage.warning(t("pathNeedsChannel", { path: t(pathLabel[path]) }));
+    return;
+  }
+  const patch = rolePatch(channel, path, role);
+  if (!patch) {
+    ElMessage.warning(t("roleBothOff"));
+    return;
+  }
+  roleBusyId.value = channel.id;
+  try {
+    await props.api.updateCredential(channel.id, patch);
+    await reloadAfter("roleSaved");
+  } catch (error) {
+    ElMessage.error(errorText(error));
+  } finally {
+    roleBusyId.value = null;
+    emit("changed");
   }
 }
 
@@ -205,6 +233,7 @@ async function saveGroup() {
             <el-tag :type="group.status === 'active' ? 'success' : 'info'" effect="light">{{ group.status === "active" ? $t("groupActive") : $t("groupDisabled") }}</el-tag>
           </div>
           <div class="group-meta">{{ $t("channelCount", { count: group.channel_count, active: group.active_channel_count }) }}</div>
+          <div v-if="group.kind === 'embed'" class="group-meta">{{ $t("rolesHint") }}</div>
           <div class="group-actions">
             <el-button v-if="group.status !== 'active'" size="small" type="primary" plain :icon="VideoPlay" :loading="busyId === group.id" @click="setActive(group, true)">{{ $t("activate") }}</el-button>
             <el-button v-else size="small" plain :icon="VideoPause" :loading="busyId === group.id" @click="setActive(group, false)">{{ $t("deactivate") }}</el-button>
@@ -223,7 +252,22 @@ async function saveGroup() {
               <div class="group-channel-main">
                 <a class="group-channel-name" href="#" @click.prevent="emit('edit-channel', c)">{{ c.name }}</a>
                 <el-tag v-if="c.status !== 'active'" size="small" type="info" effect="plain">{{ $t("disabled") }}</el-tag>
-                <small>{{ c.provider || $t("customProvider") }} · {{ c.model || $t("modelNotSet") }} · P{{ c.priority }}<template v-if="c.query_priority"> · {{ $t("queryShort") }} P{{ c.query_priority }}</template></small>
+                <small>{{ c.provider || $t("customProvider") }} · {{ c.model || $t("modelNotSet") }}<template v-if="group.kind !== 'embed'"> · P{{ c.priority }}</template></small>
+              </div>
+              <div v-if="group.kind === 'embed'" class="group-channel-roles">
+                <label v-for="path in PATHS" :key="path">
+                  <span>{{ $t(pathLabel[path]) }}</span>
+                  <el-select
+                    :model-value="roleOf(c, path)"
+                    size="small"
+                    :loading="roleBusyId === c.id"
+                    :disabled="roleBusyId === c.id"
+                    :aria-label="`${c.name} ${$t(pathLabel[path])}`"
+                    @change="(role) => setRole(group, c, path, role)"
+                  >
+                    <el-option v-for="role in ROLES" :key="role" :value="role" :label="$t(roleLabel[role])" />
+                  </el-select>
+                </label>
               </div>
               <small class="group-channel-limits">{{ limitSummary(c) }}</small>
               <small v-if="runtimeById[c.id]" class="group-channel-stats">

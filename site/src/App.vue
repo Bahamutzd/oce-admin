@@ -29,6 +29,7 @@ import {
 import { OCEApi, normalizeUrl } from "./api";
 import ReportsView from "./ReportsView.vue";
 import ModelGroups from "./ModelGroups.vue";
+import { PATHS, ROLES, pathCoveredWithout, roleOf, rolePatch } from "./channelRoles.js";
 
 const { t, locale } = useI18n();
 const logoUrl = new URL("../assets/oce-mark.svg", import.meta.url).href;
@@ -150,6 +151,7 @@ function defaultCredential() {
     status: "active",
     priority: 100,
     query_priority: null,
+    purpose: "all",
     endpoint: "",
     model: "",
     timeout_seconds: 30,
@@ -621,6 +623,30 @@ function limitFields(kind) {
   if (kind === "embed") fields.push({ key: "max_batch_chars", label: "maxBatchChars", hint: "hintBatchCharsEmbed" });
   return fields;
 }
+// 渠道对话框里嵌入分组渠道的「检索 / 建索引」角色：改的是表单里的 priority、query_priority、purpose，保存时一并提交。
+const rolePathLabel = { query: "roleQuery", index: "roleIndex" };
+const roleOptionLabel = { primary: "rolePrimary", backup: "roleBackup", off: "roleOff" };
+function setFormRole(path, role) {
+  const editingId = editingCredential.value?.id;
+  const groupChannels = credentials.value.filter((c) => c.group_id === credentialForm.group_id);
+  if (
+    role === "off" &&
+    credentialForm.status === "active" &&
+    !pathCoveredWithout(groupChannels, { id: editingId ?? -1 }, path)
+  ) {
+    ElMessage.warning(t("pathNeedsChannel", { path: t(rolePathLabel[path]) }));
+    return;
+  }
+  const patch = rolePatch(credentialForm, path, role);
+  if (!patch) {
+    ElMessage.warning(t("roleBothOff"));
+    return;
+  }
+  Object.assign(credentialForm, patch);
+}
+function roleSummary(row) {
+  return PATHS.map((path) => `${t(rolePathLabel[path])} ${t(roleOptionLabel[roleOf(row, path)])}`).join(" · ");
+}
 function openAddChannel(group) {
   editingCredential.value = null;
   setForm({ kind: group.kind, group_id: group.id });
@@ -646,6 +672,7 @@ function credentialPayload(isUpdate) {
     "status",
     "priority",
     "query_priority",
+    "purpose",
     "endpoint",
     "model",
     "timeout_seconds",
@@ -1448,12 +1475,12 @@ onMounted(() => {
                   ></el-table-column
                 ><el-table-column
                   :label="$t('priority')"
-                  width="100"
+                  width="130"
                   ><template #default="{ row }"
-                    >{{ row.priority
-                    }}<small v-if="row.query_priority" class="muted">
-                      · {{ $t("queryShort") }} {{ row.query_priority }}</small
-                    ></template
+                    ><small v-if="row.kind === 'embed' && row.group_id" class="muted role-summary">{{
+                      roleSummary(row)
+                    }}</small
+                    ><template v-else>{{ row.priority }}</template></template
                   ></el-table-column
                 ><el-table-column
                   :label="$t('config')"
@@ -1834,21 +1861,26 @@ onMounted(() => {
                 ><el-option value="active" :label="$t('active')" /><el-option
                   value="disabled"
                   :label="$t('disabled')" /></el-select></el-form-item></el-col
-          ><el-col :xs="24" :sm="12"
+          ><el-col v-if="!(credentialForm.kind === 'embed' && selectedCredentialGroup)" :xs="24" :sm="12"
             ><el-form-item :label="$t('priority')"
               ><el-input-number
                 v-model="credentialForm.priority"
                 :min="0"
                 :max="100000"
                 controls-position="right" /></el-form-item></el-col
-          ><el-col v-if="credentialForm.kind === 'embed' && selectedCredentialGroup" :xs="24" :sm="12"
-            ><el-form-item :label="$t('queryPriority')"
-              ><el-input-number
-                v-model="credentialForm.query_priority"
-                :min="1"
-                :max="100000"
-                :value-on-clear="null"
-                controls-position="right" /><div class="field-hint">{{ $t("hintQueryPriority") }}</div></el-form-item></el-col></el-row
+          ><template v-if="credentialForm.kind === 'embed' && selectedCredentialGroup"
+            ><el-col v-for="path in PATHS" :key="path" :xs="12" :sm="6"
+              ><el-form-item :label="$t(rolePathLabel[path])"
+                ><el-select
+                  :model-value="roleOf(credentialForm, path)"
+                  @change="(role) => setFormRole(path, role)"
+                  ><el-option
+                    v-for="role in ROLES"
+                    :key="role"
+                    :value="role"
+                    :label="$t(roleOptionLabel[role])" /></el-select></el-form-item></el-col
+            ><el-col :span="24"><div class="field-hint role-hint">{{ $t("rolesHint") }}</div></el-col></template
+          ></el-row
         ><el-divider content-position="left">{{
           $t("connectionConfig")
         }}</el-divider
