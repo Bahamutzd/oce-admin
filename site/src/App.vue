@@ -29,7 +29,7 @@ import {
 import { OCEApi, normalizeUrl } from "./api";
 import ReportsView from "./ReportsView.vue";
 import ModelGroups from "./ModelGroups.vue";
-import { PATHS, ROLES, pathCoveredWithout, roleOf, rolePatch } from "./channelRoles.js";
+import { PATHS, pathCoveredWithout, pathPatch, pathPriority } from "./channelPriorities.js";
 
 const { t, locale } = useI18n();
 const logoUrl = new URL("../assets/oce-mark.svg", import.meta.url).href;
@@ -623,29 +623,28 @@ function limitFields(kind) {
   if (kind === "embed") fields.push({ key: "max_batch_chars", label: "maxBatchChars", hint: "hintBatchCharsEmbed" });
   return fields;
 }
-// 渠道对话框里嵌入分组渠道的「检索 / 建索引」角色：改的是表单里的 priority、query_priority、purpose，保存时一并提交。
-const rolePathLabel = { query: "roleQuery", index: "roleIndex" };
-const roleOptionLabel = { primary: "rolePrimary", backup: "roleBackup", off: "roleOff" };
-function setFormRole(path, role) {
+// 渠道对话框里嵌入分组渠道的「检索优先级 / 建索引优先级」：改的是表单里的 priority、query_priority、purpose，
+// 保存时一并提交。被拦下时换 key 重建输入框，让它回到表单里的值。
+const pathFormLabel = { query: "pathQueryPriority", index: "pathIndexPriority" };
+const pathShortLabel = { query: "pathQueryShort", index: "pathIndexShort" };
+const pathInputKey = ref(0);
+function setFormPathPriority(path, value) {
+  const off = value === null || value === undefined || value === "";
   const editingId = editingCredential.value?.id;
   const groupChannels = credentials.value.filter((c) => c.group_id === credentialForm.group_id);
-  if (
-    role === "off" &&
-    credentialForm.status === "active" &&
-    !pathCoveredWithout(groupChannels, { id: editingId ?? -1 }, path)
-  ) {
-    ElMessage.warning(t("pathNeedsChannel", { path: t(rolePathLabel[path]) }));
-    return;
-  }
-  const patch = rolePatch(credentialForm, path, role);
+  let warning = "";
+  if (off && credentialForm.status === "active" && !pathCoveredWithout(groupChannels, { id: editingId ?? -1 }, path))
+    warning = t("pathNeedsChannel", { path: t(pathShortLabel[path]) });
+  const patch = warning ? null : pathPatch(credentialForm, path, value);
   if (!patch) {
-    ElMessage.warning(t("roleBothOff"));
+    ElMessage.warning(warning || t("pathBothOff"));
+    pathInputKey.value += 1;
     return;
   }
   Object.assign(credentialForm, patch);
 }
-function roleSummary(row) {
-  return PATHS.map((path) => `${t(rolePathLabel[path])} ${t(roleOptionLabel[roleOf(row, path)])}`).join(" · ");
+function prioritySummary(row) {
+  return PATHS.map((path) => `${t(pathShortLabel[path])} ${pathPriority(row, path) ?? t("pathOff")}`).join(" · ");
 }
 function openAddChannel(group) {
   editingCredential.value = null;
@@ -1478,7 +1477,7 @@ onMounted(() => {
                   width="130"
                   ><template #default="{ row }"
                     ><small v-if="row.kind === 'embed' && row.group_id" class="muted role-summary">{{
-                      roleSummary(row)
+                      prioritySummary(row)
                     }}</small
                     ><template v-else>{{ row.priority }}</template></template
                   ></el-table-column
@@ -1870,16 +1869,18 @@ onMounted(() => {
                 controls-position="right" /></el-form-item></el-col
           ><template v-if="credentialForm.kind === 'embed' && selectedCredentialGroup"
             ><el-col v-for="path in PATHS" :key="path" :xs="12" :sm="6"
-              ><el-form-item :label="$t(rolePathLabel[path])"
-                ><el-select
-                  :model-value="roleOf(credentialForm, path)"
-                  @change="(role) => setFormRole(path, role)"
-                  ><el-option
-                    v-for="role in ROLES"
-                    :key="role"
-                    :value="role"
-                    :label="$t(roleOptionLabel[role])" /></el-select></el-form-item></el-col
-            ><el-col :span="24"><div class="field-hint role-hint">{{ $t("rolesHint") }}</div></el-col></template
+              ><el-form-item :label="$t(pathFormLabel[path])"
+                ><el-input-number
+                  :key="`${path}-${pathInputKey}`"
+                  :model-value="pathPriority(credentialForm, path)"
+                  :min="1"
+                  :max="100000"
+                  :step="10"
+                  :value-on-clear="null"
+                  :placeholder="$t('pathOff')"
+                  controls-position="right"
+                  @update:model-value="(value) => setFormPathPriority(path, value)" /></el-form-item></el-col
+            ><el-col :span="24"><div class="field-hint role-hint">{{ $t("pathPriorityFormHint") }}</div></el-col></template
           ></el-row
         ><el-divider content-position="left">{{
           $t("connectionConfig")

@@ -3,7 +3,7 @@ import { computed, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Check, Delete, EditPen, Plus, VideoPause, VideoPlay } from "@element-plus/icons-vue";
-import { PATHS, ROLES, pathCoveredWithout, roleOf, rolePatch } from "./channelRoles.js";
+import { PATHS, pathCoveredWithout, pathPatch, pathPriority } from "./channelPriorities.js";
 
 // 模型分组区：按嵌入 / 重排分两栏展示分组卡片，含组内渠道与运行时统计。
 // 状态（分组、凭据、运行时统计）由 App.vue 持有；本组件只负责展示和分组本身的增删改。
@@ -98,29 +98,63 @@ async function removeGroup(group) {
   }
 }
 
-// ---- 嵌入渠道的用途：检索 / 建索引各选「主用 / 备用 / 不用」，改了立即保存并热加载 ----
-const pathLabel = { query: "roleQuery", index: "roleIndex" };
-const roleLabel = { primary: "rolePrimary", backup: "roleBackup", off: "roleOff" };
-const roleBusyId = ref(null);
-async function setRole(group, channel, path, role) {
-  if (role === roleOf(channel, path)) return;
-  if (role === "off" && channel.status === "active" && !pathCoveredWithout(channelsOf(group), channel, path)) {
+// ---- 嵌入渠道在检索 / 建索引两条路径上的优先级：各填一个数字，空 = 这条路径不用；改了即保存并热加载 ----
+const pathLabel = { query: "pathQueryShort", index: "pathIndexShort" };
+// 输入框的草稿值（key = 渠道 id + 路径）。没有草稿时显示服务端的值；提交失败或被拦下时丢弃草稿即回到服务端值。
+const drafts = reactive({});
+const savingKey = ref("");
+const draftKey = (channel, path) => `${channel.id}:${path}`;
+function shownPriority(channel, path) {
+  const key = draftKey(channel, path);
+  return key in drafts ? drafts[key] : pathPriority(channel, path);
+}
+function editPriority(channel, path, value) {
+  drafts[draftKey(channel, path)] = value ?? null;
+}
+// 输入框在失焦、回车或点步进按钮时触发 change；稍等片刻再提交，连点步进按钮只保存一次。
+const commitTimers = {};
+function scheduleCommit(group, channel, path) {
+  const key = draftKey(channel, path);
+  clearTimeout(commitTimers[key]);
+  commitTimers[key] = setTimeout(() => {
+    delete commitTimers[key];
+    commitPriority(group, channel, path);
+  }, 600);
+}
+// 与当前值相同则不提交；正在保存别的输入时稍后重试。
+async function commitPriority(group, channel, path) {
+  const key = draftKey(channel, path);
+  if (!(key in drafts)) return;
+  if (savingKey.value) {
+    scheduleCommit(group, channel, path);
+    return;
+  }
+  const value = drafts[key];
+  if ((value ?? null) === pathPriority(channel, path)) {
+    delete drafts[key];
+    return;
+  }
+  const off = value === null || value === undefined || value === "";
+  if (off && channel.status === "active" && !pathCoveredWithout(channelsOf(group), channel, path)) {
+    delete drafts[key];
     ElMessage.warning(t("pathNeedsChannel", { path: t(pathLabel[path]) }));
     return;
   }
-  const patch = rolePatch(channel, path, role);
+  const patch = pathPatch(channel, path, value);
   if (!patch) {
-    ElMessage.warning(t("roleBothOff"));
+    delete drafts[key];
+    ElMessage.warning(t("pathBothOff"));
     return;
   }
-  roleBusyId.value = channel.id;
+  savingKey.value = key;
   try {
     await props.api.updateCredential(channel.id, patch);
-    await reloadAfter("roleSaved");
+    await reloadAfter("prioritySaved");
   } catch (error) {
     ElMessage.error(errorText(error));
   } finally {
-    roleBusyId.value = null;
+    delete drafts[key];
+    savingKey.value = "";
     emit("changed");
   }
 }
@@ -233,7 +267,7 @@ async function saveGroup() {
             <el-tag :type="group.status === 'active' ? 'success' : 'info'" effect="light">{{ group.status === "active" ? $t("groupActive") : $t("groupDisabled") }}</el-tag>
           </div>
           <div class="group-meta">{{ $t("channelCount", { count: group.channel_count, active: group.active_channel_count }) }}</div>
-          <div v-if="group.kind === 'embed'" class="group-meta">{{ $t("rolesHint") }}</div>
+          <div v-if="group.kind === 'embed'" class="group-meta">{{ $t("pathPriorityHint") }}</div>
           <div class="group-actions">
             <el-button v-if="group.status !== 'active'" size="small" type="primary" plain :icon="VideoPlay" :loading="busyId === group.id" @click="setActive(group, true)">{{ $t("activate") }}</el-button>
             <el-button v-else size="small" plain :icon="VideoPause" :loading="busyId === group.id" @click="setActive(group, false)">{{ $t("deactivate") }}</el-button>
@@ -257,16 +291,20 @@ async function saveGroup() {
               <div v-if="group.kind === 'embed'" class="group-channel-roles">
                 <label v-for="path in PATHS" :key="path">
                   <span>{{ $t(pathLabel[path]) }}</span>
-                  <el-select
-                    :model-value="roleOf(c, path)"
+                  <el-input-number
+                    :model-value="shownPriority(c, path)"
                     size="small"
-                    :loading="roleBusyId === c.id"
-                    :disabled="roleBusyId === c.id"
+                    :min="1"
+                    :max="100000"
+                    :step="10"
+                    :value-on-clear="null"
+                    :placeholder="$t('pathOff')"
+                    :disabled="savingKey === `${c.id}:${path}`"
+                    controls-position="right"
                     :aria-label="`${c.name} ${$t(pathLabel[path])}`"
-                    @change="(role) => setRole(group, c, path, role)"
-                  >
-                    <el-option v-for="role in ROLES" :key="role" :value="role" :label="$t(roleLabel[role])" />
-                  </el-select>
+                    @update:model-value="(value) => editPriority(c, path, value)"
+                    @change="scheduleCommit(group, c, path)"
+                  />
                 </label>
               </div>
               <small class="group-channel-limits">{{ limitSummary(c) }}</small>

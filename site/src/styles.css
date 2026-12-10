@@ -266,7 +266,7 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .group-channel-main small { flex-basis: 100%; }
 .group-channel-roles { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 5px; }
 .group-channel-roles label { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--oce-muted); }
-.group-channel-roles .el-select { width: 82px; }
+.group-channel-roles .el-input-number { width: 96px; }
 .role-summary { display: block; line-height: 1.5; }
 .role-hint { margin: -8px 0 10px; }
 .group-channel-name { color: var(--oce-teal-dark); font-size: 12px; font-weight: 600; text-decoration: none; }
