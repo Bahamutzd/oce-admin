@@ -28,6 +28,12 @@ export class OCEApi {
   updateCredential(id, payload) { return this.request(`/admin/credentials/${id}`, { method: "PATCH", body: JSON.stringify(payload) }); }
   deleteCredential(id) { return this.request(`/admin/credentials/${id}`, { method: "DELETE" }); }
   duplicateCredential(id, payload) { return this.request(`/admin/credentials/${id}/duplicate`, { method: "POST", body: JSON.stringify(payload) }); }
+  modelGroups() { return this.request("/admin/model-groups"); }
+  modelGroupRuntime() { return this.request("/admin/model-groups/runtime"); }
+  createModelGroup(payload) { return this.request("/admin/model-groups", { method: "POST", body: JSON.stringify(payload) }); }
+  updateModelGroup(id, payload) { return this.request(`/admin/model-groups/${id}`, { method: "PATCH", body: JSON.stringify(payload) }); }
+  deleteModelGroup(id) { return this.request(`/admin/model-groups/${id}`, { method: "DELETE" }); }
+  activateModelGroup(id) { return this.request(`/admin/model-groups/${id}/activate`, { method: "POST" }); }
   resetQueue(payload) { return this.request("/admin/queue/reset", { method: "POST", body: JSON.stringify(payload) }); }
   requeueStale(payload) { return this.request("/admin/queue/requeue-stale", { method: "POST", body: JSON.stringify(payload) }); }
   gc(payload) { return this.request("/admin/gc", { method: "POST", body: JSON.stringify(payload) }); }
