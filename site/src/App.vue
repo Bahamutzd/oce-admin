@@ -28,6 +28,7 @@ import {
 } from "@element-plus/icons-vue";
 import { OCEApi, normalizeUrl } from "./api";
 import ReportsView from "./ReportsView.vue";
+import ModelGroups from "./ModelGroups.vue";
 
 const { t, locale } = useI18n();
 const logoUrl = new URL("../assets/oce-mark.svg", import.meta.url).href;
@@ -50,6 +51,10 @@ const version = ref(null);
 const stats = ref(null);
 const queue = ref(null);
 const credentials = ref([]);
+const modelGroups = ref([]);
+const groupRuntime = ref([]);
+const groupsError = ref("");
+const runtimeError = ref("");
 const activity = ref([]);
 const activeReportTab = ref("overview");
 const reportWindow = ref(24);
@@ -111,6 +116,8 @@ function defaultDuplicate() {
     model: "",
     timeout_seconds: null,
     rate_limit: null,
+    max_concurrency: null,
+    group_id: null,
     note: "",
     dimensions: null,
     max_batch_size: null,
@@ -144,6 +151,8 @@ function defaultCredential() {
     model: "",
     timeout_seconds: 30,
     rate_limit: null,
+    max_concurrency: null,
+    group_id: null,
     note: "",
     dimensions: null,
     max_batch_size: null,
@@ -483,6 +492,28 @@ async function connect(form = connectForm) {
     loading.value = false;
   }
 }
+// 模型分组与运行时统计：失败只记录错误，不影响凭据等其它数据的显示。
+async function loadGroups() {
+  if (!api.value) return;
+  const [groupsResult, runtimeResult] = await Promise.allSettled([
+    api.value.modelGroups(),
+    api.value.modelGroupRuntime(),
+  ]);
+  if (groupsResult.status === "fulfilled") {
+    modelGroups.value = groupsResult.value?.groups || [];
+    groupsError.value = "";
+  } else {
+    modelGroups.value = [];
+    groupsError.value = humanError(groupsResult.reason);
+  }
+  if (runtimeResult.status === "fulfilled") {
+    groupRuntime.value = runtimeResult.value?.channels || [];
+    runtimeError.value = "";
+  } else {
+    groupRuntime.value = [];
+    runtimeError.value = humanError(runtimeResult.reason);
+  }
+}
 async function refreshData() {
   if (!api.value) return;
   loadingData.value = true;
@@ -495,6 +526,7 @@ async function refreshData() {
     stats.value = nextStats;
     queue.value = nextQueue;
     credentials.value = nextCredentials?.credentials || [];
+    await loadGroups();
   } catch (error) {
     ElMessage.error(humanError(error));
   } finally {
@@ -507,6 +539,8 @@ function disconnect() {
   stats.value = null;
   queue.value = null;
   credentials.value = [];
+  modelGroups.value = [];
+  groupRuntime.value = [];
   resetReports();
   screen.value = "connect";
 }
@@ -518,6 +552,45 @@ function setForm(item) {
   Object.assign(credentialForm, defaultCredential(), item || {}, {
     api_key: "",
   });
+}
+const groupNameById = computed(() => {
+  const map = {};
+  for (const group of modelGroups.value) map[group.id] = group.name;
+  return map;
+});
+// 凭据对话框的「所属分组」只列同类型分组。
+const credentialGroupOptions = computed(() =>
+  modelGroups.value.filter((group) => group.kind === credentialForm.kind),
+);
+const duplicateGroupOptions = computed(() =>
+  modelGroups.value.filter((group) => group.kind === duplicateEffectiveKind.value),
+);
+const selectedCredentialGroup = computed(() =>
+  modelGroups.value.find((group) => group.id === credentialForm.group_id) || null,
+);
+function onCredentialKindChange() {
+  // 换类型后原分组已不匹配，回到不分组。
+  if (selectedCredentialGroup.value && selectedCredentialGroup.value.kind !== credentialForm.kind)
+    credentialForm.group_id = null;
+}
+function isGroupKind(kind) {
+  return kind === "embed" || kind === "rerank";
+}
+// 嵌入、重排都有的「限制」区字段；重排的批大小文案是「单次最多文档数」。
+function limitFields(kind) {
+  const fields = [
+    { key: "rate_limit", label: "rateLimit" },
+    { key: "tpm_limit", label: "tpmLimit" },
+    { key: "max_concurrency", label: "maxConcurrency" },
+    { key: "max_batch_size", label: kind === "rerank" ? "maxDocsPerRequest" : "maxBatchSize" },
+  ];
+  if (kind === "embed") fields.push({ key: "max_batch_chars", label: "maxBatchChars" });
+  return fields;
+}
+function openAddChannel(group) {
+  editingCredential.value = null;
+  setForm({ kind: group.kind, group_id: group.id });
+  credentialDialog.value = true;
 }
 function openNewCredential() {
   editingCredential.value = null;
@@ -542,6 +615,8 @@ function credentialPayload(isUpdate) {
     "model",
     "timeout_seconds",
     "rate_limit",
+    "max_concurrency",
+    "group_id",
     "note",
     "dimensions",
     "max_batch_size",
@@ -560,6 +635,11 @@ function credentialPayload(isUpdate) {
     payload[key] = value === "" ? null : value;
   });
   if (isUpdate && !payload.api_key) delete payload.api_key;
+  // group_id：null = 不改（新建则不分组）；编辑时从分组移出需显式发 0。
+  if (payload.group_id === null || payload.group_id === undefined) {
+    if (isUpdate && editingCredential.value?.group_id) payload.group_id = 0;
+    else delete payload.group_id;
+  }
   return payload;
 }
 async function saveCredential() {
@@ -608,10 +688,13 @@ function duplicatePayload() {
     "model",
     "timeout_seconds",
     "rate_limit",
+    "max_concurrency",
+    "group_id",
     "note",
   ];
   const kindFields = {
     embed: [
+      "tpm_limit",
       "dimensions",
       "max_batch_size",
       "max_batch_chars",
@@ -1242,6 +1325,17 @@ onMounted(() => {
                 >
               </div>
             </div>
+            <ModelGroups
+              :api="api"
+              :groups="modelGroups"
+              :credentials="credentials"
+              :runtime="groupRuntime"
+              :groups-error="groupsError"
+              :runtime-error="runtimeError"
+              @changed="refreshData"
+              @add-channel="openAddChannel"
+              @edit-channel="openEditCredential"
+            />
             <el-card class="table-card" shadow="never"
               ><div class="table-toolbar">
                 <el-input
@@ -1293,6 +1387,13 @@ onMounted(() => {
                     ><small v-if="row.endpoint" class="table-subtext">{{
                       row.endpoint
                     }}</small></template
+                  ></el-table-column
+                ><el-table-column :label="$t('group')" min-width="130"
+                  ><template #default="{ row }"
+                    ><span v-if="row.group_id">{{
+                      groupNameById[row.group_id] || `#${row.group_id}`
+                    }}</span
+                    ><span v-else class="muted">—</span></template
                   ></el-table-column
                 ><el-table-column :label="$t('status')" width="120"
                   ><template #default="{ row }"
@@ -1658,12 +1759,23 @@ onMounted(() => {
               ><el-input v-model="credentialForm.name" /></el-form-item></el-col
           ><el-col :xs="24" :sm="12"
             ><el-form-item :label="$t('kind')" prop="kind"
-              ><el-select v-model="credentialForm.kind"
+              ><el-select v-model="credentialForm.kind" @change="onCredentialKindChange"
                 ><el-option
                   v-for="option in kindOptions"
                   :key="option.value"
                   :value="option.value"
                   :label="option.label" /></el-select></el-form-item></el-col
+          ><el-col
+            v-if="credentialForm.kind === 'embed' || credentialForm.kind === 'rerank'"
+            :xs="24"
+            :sm="12"
+            ><el-form-item :label="$t('group')"
+              ><el-select v-model="credentialForm.group_id" clearable :placeholder="$t('ungrouped')"
+                ><el-option :value="null" :label="$t('ungrouped')" /><el-option
+                  v-for="group in credentialGroupOptions"
+                  :key="group.id"
+                  :value="group.id"
+                  :label="group.name" /></el-select></el-form-item></el-col
           ><el-col :xs="24" :sm="12"
             ><el-form-item :label="$t('provider')"
               ><el-input
@@ -1712,10 +1824,30 @@ onMounted(() => {
                 :min="1"
                 :max="3600"
                 controls-position="right" /></el-form-item></el-col
-          ><el-col :xs="24" :sm="12"
+          ><el-col v-if="!isGroupKind(credentialForm.kind)" :xs="24" :sm="12"
             ><el-form-item :label="$t('rateLimit')"
               ><el-input-number
                 v-model="credentialForm.rate_limit"
+                :min="0"
+                controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider v-if="isGroupKind(credentialForm.kind)" content-position="left">{{
+          $t("limits")
+        }}</el-divider
+        ><el-alert
+          v-if="selectedCredentialGroup"
+          class="group-owns-hint"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="$t('groupOwnsHint')" /><el-row v-if="isGroupKind(credentialForm.kind)" :gutter="14"
+          ><el-col
+            v-for="item in limitFields(credentialForm.kind)"
+            :key="item.key"
+            :xs="12"
+            :sm="8"
+            ><el-form-item :label="$t(item.label)"
+              ><el-input-number
+                v-model="credentialForm[item.key]"
                 :min="0"
                 controls-position="right" /></el-form-item></el-col></el-row
         ><el-divider
@@ -1726,8 +1858,6 @@ onMounted(() => {
           ><el-col
             v-for="item in [
               { key: 'dimensions', label: 'dimensions' },
-              { key: 'max_batch_size', label: 'maxBatchSize' },
-              { key: 'max_batch_chars', label: 'maxBatchChars' },
               { key: 'max_input_chars', label: 'maxInputChars' },
               { key: 'input_overlap_chars', label: 'inputOverlapChars' },
             ]"
@@ -1758,12 +1888,7 @@ onMounted(() => {
                 :max="1"
                 :step="0.01"
                 controls-position="right" /></el-form-item></el-col
-          ><el-col :xs="12" :sm="8"
-            ><el-form-item :label="$t('tpmLimit')"
-              ><el-input-number
-                v-model="credentialForm.tpm_limit"
-                :min="0"
-                controls-position="right" /></el-form-item></el-col></el-row
+          ></el-row
         ><el-divider
           v-if="credentialForm.kind === 'llm_rerank'"
           content-position="left"
@@ -1839,6 +1964,14 @@ onMounted(() => {
                   :key="option.value"
                   :value="option.value"
                   :label="option.label" /></el-select></el-form-item></el-col
+          ><el-col v-if="isGroupKind(duplicateEffectiveKind)" :xs="24" :sm="12"
+            ><el-form-item :label="$t('group')"
+              ><el-select v-model="duplicateForm.group_id" :placeholder="$t('inheritSource')"
+                ><el-option :value="0" :label="$t('ungrouped')" /><el-option
+                  v-for="group in duplicateGroupOptions"
+                  :key="group.id"
+                  :value="group.id"
+                  :label="group.name" /></el-select></el-form-item></el-col
           ><el-col :xs="24" :sm="12"
             ><el-form-item :label="$t('provider')"
               ><el-input v-model="duplicateForm.provider" :placeholder="$t('inheritSource')" /></el-form-item></el-col
@@ -1881,10 +2014,24 @@ onMounted(() => {
                 :min="1"
                 :max="3600"
                 controls-position="right" /></el-form-item></el-col
-          ><el-col :xs="24" :sm="12"
+          ><el-col v-if="!isGroupKind(duplicateEffectiveKind)" :xs="24" :sm="12"
             ><el-form-item :label="$t('rateLimit')"
               ><el-input-number
                 v-model="duplicateForm.rate_limit"
+                :min="0"
+                controls-position="right" /></el-form-item></el-col></el-row
+        ><el-divider v-if="isGroupKind(duplicateEffectiveKind)" content-position="left">{{
+          $t("limits")
+        }}</el-divider
+        ><el-row v-if="isGroupKind(duplicateEffectiveKind)" :gutter="14"
+          ><el-col
+            v-for="item in limitFields(duplicateEffectiveKind)"
+            :key="item.key"
+            :xs="12"
+            :sm="8"
+            ><el-form-item :label="$t(item.label)"
+              ><el-input-number
+                v-model="duplicateForm[item.key]"
                 :min="0"
                 controls-position="right" /></el-form-item></el-col></el-row
         ><el-divider
@@ -1895,8 +2042,6 @@ onMounted(() => {
           ><el-col
             v-for="item in [
               { key: 'dimensions', label: 'dimensions' },
-              { key: 'max_batch_size', label: 'maxBatchSize' },
-              { key: 'max_batch_chars', label: 'maxBatchChars' },
               { key: 'max_input_chars', label: 'maxInputChars' },
               { key: 'input_overlap_chars', label: 'inputOverlapChars' },
             ]"
@@ -1919,9 +2064,7 @@ onMounted(() => {
           ><el-col :xs="12" :sm="8"
             ><el-form-item :label="$t('minScore')"
               ><el-input-number v-model="duplicateForm.min_score" :min="0" :max="1" :step="0.01" controls-position="right" /></el-form-item></el-col
-          ><el-col :xs="12" :sm="8"
-            ><el-form-item :label="$t('tpmLimit')"
-              ><el-input-number v-model="duplicateForm.tpm_limit" :min="0" controls-position="right" /></el-form-item></el-col></el-row
+          ></el-row
         ><el-divider
           v-if="duplicateEffectiveKind === 'llm_rerank'"
           content-position="left"
