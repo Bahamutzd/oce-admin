@@ -612,10 +612,11 @@ function limitFields(kind) {
   const fields = [
     { key: "rate_limit", label: "rateLimitRpm", hint: "hintRpm" },
     { key: "tpm_limit", label: "tpmLimit", hint: "hintTpm" },
-    { key: "max_concurrency", label: "maxConcurrency", hint: "hintConcurrency" },
-    { key: "max_batch_size", label: kind === "rerank" ? "maxDocsPerRequest" : "maxBatchSize", hint: "hintBatchSize" },
+    // 嵌入渠道这三项留空时沿用服务端环境变量；重排渠道并发留空 = 不限、文档数留空 = 不拆分。
+    { key: "max_concurrency", label: "maxConcurrency", hint: kind === "embed" ? "hintConcurrencyEmbed" : "hintConcurrency" },
+    { key: "max_batch_size", label: kind === "rerank" ? "maxDocsPerRequest" : "maxBatchSize", hint: kind === "rerank" ? "hintDocsPerRequest" : "hintBatchSizeEmbed" },
   ];
-  if (kind === "embed") fields.push({ key: "max_batch_chars", label: "maxBatchChars", hint: "hintBatchChars" });
+  if (kind === "embed") fields.push({ key: "max_batch_chars", label: "maxBatchChars", hint: "hintBatchCharsEmbed" });
   return fields;
 }
 function openAddChannel(group) {
