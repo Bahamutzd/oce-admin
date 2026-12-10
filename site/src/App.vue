@@ -720,8 +720,9 @@ function credentialPayload(isUpdate) {
     payload[key] = value === "" ? null : value;
   });
   if (isUpdate && !payload.api_key) delete payload.api_key;
-  // 用途只对嵌入分组渠道有意义；其它凭据一律写 all，免得以后加入分组时带着看不见的旧用途。
-  if (!isEmbedGroupForm.value) payload.purpose = "all";
+  // 用途只对嵌入分组渠道有意义；最终不是嵌入分组渠道的凭据一律写 all，免得以后加入分组时带着看不见的旧用途。
+  // 按表单自己的 kind / group_id 判断（分组列表加载失败时也不会误把分组渠道当成未分组）。
+  if (credentialForm.kind !== "embed" || !credentialForm.group_id) payload.purpose = "all";
   // query_priority：null = 不改（新建则与优先级相同）；编辑时清空需显式发 0。
   if (payload.query_priority === null || payload.query_priority === undefined) {
     if (isUpdate && editingCredential.value?.query_priority) payload.query_priority = 0;

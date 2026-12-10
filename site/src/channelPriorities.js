@@ -38,7 +38,11 @@ export function pathPatch(channel, path, value) {
   if (!Number.isInteger(number) || number < 0) return { error: "pathInvalid" };
   const indexPriority = Number(channel.priority ?? 100);
   if (path === "query") {
-    if (number === 0 && indexPriority !== 0) return { error: "pathZeroQuery" };
+    if (number === 0 && indexPriority !== 0) {
+      // 检索 0 只能写成「query_priority 清空 + priority 为 0」：只有不参与建索引时改 priority 才无副作用。
+      if (nextUses.index) return { error: "pathZeroQuery" };
+      patch.priority = 0;
+    }
     patch.query_priority = number;
     return { patch };
   }
