@@ -113,6 +113,7 @@ function defaultDuplicate() {
     provider: "",
     status: "",
     priority: null,
+    query_priority: null,
     endpoint: "",
     model: "",
     timeout_seconds: null,
@@ -148,6 +149,7 @@ function defaultCredential() {
     provider: "",
     status: "active",
     priority: 100,
+    query_priority: null,
     endpoint: "",
     model: "",
     timeout_seconds: 30,
@@ -643,6 +645,7 @@ function credentialPayload(isUpdate) {
     "provider",
     "status",
     "priority",
+    "query_priority",
     "endpoint",
     "model",
     "timeout_seconds",
@@ -667,6 +670,11 @@ function credentialPayload(isUpdate) {
     payload[key] = value === "" ? null : value;
   });
   if (isUpdate && !payload.api_key) delete payload.api_key;
+  // query_priority：null = 不改（新建则与优先级相同）；编辑时清空需显式发 0。
+  if (payload.query_priority === null || payload.query_priority === undefined) {
+    if (isUpdate && editingCredential.value?.query_priority) payload.query_priority = 0;
+    else delete payload.query_priority;
+  }
   // group_id：null = 不改（新建则不分组）；编辑时从分组移出需显式发 0。
   if (payload.group_id === null || payload.group_id === undefined) {
     if (isUpdate && editingCredential.value?.group_id) payload.group_id = 0;
@@ -1439,9 +1447,15 @@ onMounted(() => {
                     ></template
                   ></el-table-column
                 ><el-table-column
-                  prop="priority"
                   :label="$t('priority')"
-                  width="100" /><el-table-column
+                  width="100"
+                  ><template #default="{ row }"
+                    >{{ row.priority
+                    }}<small v-if="row.query_priority" class="muted">
+                      · {{ $t("queryShort") }} {{ row.query_priority }}</small
+                    ></template
+                  ></el-table-column
+                ><el-table-column
                   :label="$t('config')"
                   width="150"
                   ><template #default="{ row }"
@@ -1826,7 +1840,15 @@ onMounted(() => {
                 v-model="credentialForm.priority"
                 :min="0"
                 :max="100000"
-                controls-position="right" /></el-form-item></el-col></el-row
+                controls-position="right" /></el-form-item></el-col
+          ><el-col v-if="credentialForm.kind === 'embed' && selectedCredentialGroup" :xs="24" :sm="12"
+            ><el-form-item :label="$t('queryPriority')"
+              ><el-input-number
+                v-model="credentialForm.query_priority"
+                :min="1"
+                :max="100000"
+                :value-on-clear="null"
+                controls-position="right" /><div class="field-hint">{{ $t("hintQueryPriority") }}</div></el-form-item></el-col></el-row
         ><el-divider content-position="left">{{
           $t("connectionConfig")
         }}</el-divider

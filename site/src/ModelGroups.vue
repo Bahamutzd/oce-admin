@@ -223,7 +223,7 @@ async function saveGroup() {
               <div class="group-channel-main">
                 <a class="group-channel-name" href="#" @click.prevent="emit('edit-channel', c)">{{ c.name }}</a>
                 <el-tag v-if="c.status !== 'active'" size="small" type="info" effect="plain">{{ $t("disabled") }}</el-tag>
-                <small>{{ c.provider || $t("customProvider") }} · {{ c.model || $t("modelNotSet") }} · P{{ c.priority }}</small>
+                <small>{{ c.provider || $t("customProvider") }} · {{ c.model || $t("modelNotSet") }} · P{{ c.priority }}<template v-if="c.query_priority"> · {{ $t("queryShort") }} P{{ c.query_priority }}</template></small>
               </div>
               <small class="group-channel-limits">{{ limitSummary(c) }}</small>
               <small v-if="runtimeById[c.id]" class="group-channel-stats">
